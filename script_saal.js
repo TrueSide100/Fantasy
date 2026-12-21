@@ -16,7 +16,7 @@
    script_letter_of_records.js, which calls many functions defined here
    (guardSkillProgress, guardSkillGraduation, seedSkillsFromLore, etc.) from its own
    schema/migration/merge-pipeline code. The one piece of the pre-send claim checks
-   that lives here instead is the ability/skill claim checker (Section 5 below) —
+   that lives here instead is the ability/skill claim checker (Section 6 below) —
    it's ability-specific, so it moved here rather than staying with the
    currency/inventory checkers in script_letter_of_records.js.
 
@@ -27,61 +27,91 @@
    Skills & Abilities itself uses. Safe across the file split since all files share one
    global scope and are loaded together.
 
-   Organized into 4 numbered sections below, each broken into lettered subsections for
-   quick scanning (search for e.g. "3.4" to jump straight to a subsection):
+   Organized into 5 numbered sections below (renumbered from an earlier 4-section version;
+   Learning, the claim check, and the info modal entries each shifted down by one to make
+   room for the new Section 4):
 
-     3. SKILLS & ABILITIES  — the permanent, definitive record.
-          3.1  Numbered "#N" id scheme shared with Learning
-               (genSkillId, numFromSkillId)
-          3.2  Display-only lowercase-roman formatter
-               (SKILL_ROMAN_TABLE, toSkillRoman)
-          3.3  Legacy id migration
-               (migrateLegacySkillIds)
-          3.4  Per-entry delete
-               (deleteSkillEntryById)
-          3.5  Legacy schema migration
-               (migrateSkillCategoryNames)
-          3.6  Mastery graduation out of Learning
-               (promoteMasteredSkills)
-          3.7  Duplicate-cleanup repair
-               (repairDuplicateSkills)
-          3.8  Graduation backstop guard
-               (normalizeSkillLabel, guardSkillGraduation)
-          3.9  Item-vs-power routing backstop
+     3. SKILLS & ABILITIES — GUARDS, MIGRATION, LORE & FORMAT — the deterministic rules,
+                              one-time repairs, and world-creation seeding that keep the
+                              permanent record honest. 8 groups:
+          Group 1  Item-vs-power routing backstop
                (SKILL_ITEM_NOUN_SET, skillEntryLooksLikeItem, guardItemVsPowerRouting)
-          3.10 Lore-seeding for starting abilities
+          Group 2  Lore-seeding for starting abilities
                (seedSkillsFromLore)
-          3.11 Fusion — combining two owned entries into a new one, named by the player via
+          Group 3  Mastery graduation out of Learning
+               (promoteMasteredSkills)
+          Group 4  Id numbering scheme, MERGED with its roman-numeral display — the roman
+               numeral is computed once and baked into the id itself at mint time, rather
+               than being recomputed on every render
+               (genSkillId, numFromSkillId, SKILL_ROMAN_TABLE, toSkillRoman, romanFromSkillId)
+          Group 5  Graduation backstop guard (anti-cheat)
+               (normalizeSkillLabel, normalizeSkillIdentity, guardSkillGraduation)
+          Group 6  Save-file cleanup / migration (in the order: legacy structural migration,
+               then legacy id migration, then duplicate-cleanup repair)
+               (migrateSkillCategoryNames, migrateLegacySkillIds, repairDuplicateSkills)
+          Group 7  Import — documents that Group 6 above (plus Section 5's own duplicate-key
+               repair) is what brings an imported story/file's Skills & Abilities / Learning
+               data in line with THIS code's rules, not whatever the source used
+          Group 8  Innate Power / Affinity — world-creation only, never chat-created
+               (RESERVED_SKILL_TAG_RE, guardInnateAffinityChatRestriction)
+
+     4. SKILLS & ABILITIES — CORE LIST & OPERATIONS — the actual per-world list and the two
+                              player-facing actions performed directly on it. 3 groups:
+          Group 1  The Skills & Abilities / Learning list itself — documents the underlying
+               per-world, continuously-updating data structure everything above reads/writes
+          Group 2  Per-entry delete
+               (deleteSkillEntryById)
+          Group 3  Fusion — combining two owned entries into a new one, named by the player via
                an in-chat picker rather than an AI-guessed name
                (FUSE_TRIGGER_RE, isFusedSkillKey, skillFullNameInText, namedOwnedSkillsInText,
                skillBaseName, buildFusionNameOptions, guardSkillFusion — sets
                panel.pendingFusion, consumed by attachFusionPromptIfPending/resolveFusionChoice
                in script_chatroom.js)
-          3.12 Innate Power / Affinity — world-creation only, never chat-created
-               (RESERVED_SKILL_TAG_RE, guardInnateAffinityChatRestriction)
 
-     4. LEARNING            — in-progress percentage tracking. Skills graduate OUT of
-                              here into section 3 above once they pass 90%.
-          4.1  Duplicate-key cleanup repair
+     5. LEARNING            — in-progress percentage tracking. Skills graduate OUT of
+                              here into Section 3/4 above once they pass 90%.
+          5.1  Duplicate-key cleanup repair
                (repairDuplicateLearningKeys)
-          4.2  Percentage-progress guard — also where a "(Fusion)" entry's halved
+          5.2  Percentage-progress guard — also where a "(Fusion)" entry's halved
                step (+5 instead of +10) and creation-on-fuse exception live
                (SKILL_PCT_RE, PRACTICE_TRIGGER_RE, skillLabelWords,
                skillMentionedInText, guardSkillProgress)
 
-     5. PRE-SEND CLAIM CHECK — ABILITY / SKILL — moved from script_letter_of_records.js.
+     6. PRE-SEND CLAIM CHECK — ABILITY / SKILL — moved from script_letter_of_records.js.
                               Called from checkClaimAgainstRecords in that file.
-          5.1  Claim-phrase vocabulary & tokenizing helpers
-               (CLAIM_VERB_SRC, CLAIM_SKIP_BEFORE_SRC, CLAIM_STRIP_WORDS,
-               claimPhraseWords, sameWordRoot)
-          5.2  Sheet word-set matching
-               (panelEntryWordSets, sequenceMatches, phraseMatchesEntry, abilityWordsMatch)
-          5.3  Layer 1 — deterministic regex check
-               (checkAbilityClaim)
-          5.4  Layer 2 — checker for the AI read step's extracted claims
-               (panelHasEntryId, checkAbilityClaimFromAI)
+                              Fully manual, regex-only, no AI. Groups 1-14:
+                              1 read whole input (player only, never narrator), 2 verb list,
+                              3 fusion-verb list (merge, unite, combine, fuse, blend — all
+                              forms — feeds the same verbRe as Group 2, so a fusion verb runs
+                              through the exact same downstream lookup as any other claim
+                              verb), 4 verb match or pass: checks the verb against both lists
+                              (Group 2's core verbs and Group 3's fusion verbs) — a verb from
+                              either present, proceed; no verb from either, skip every group
+                              below and pass, 5 once a Group 2/3 verb matches, check whether a
+                              skill/ability/Learning-shaped NAME is attached to it at all (not
+                              yet whether it's real) — name attached, proceed; no name
+                              attached, pass and skip every group below, 6 sheet's own list —
+                              Skills & Abilities AND Learning, current world only, 7 find the
+                              name in that list / pass or don't, 8 category prefix optional,
+                              9 real name can't change / pass or block, 10 block if the match
+                              is still in Learning (not mastered yet), 11 helping verbs +
+                              negatives always pass, 12 desire/aspiration verbs (desire, want,
+                              hope, crave, seek, dream, wish — each in its five conjugated
+                              forms, affirmative or negated) are never a live claim either —
+                              pass, 13 preference/selection verbs (prefer, favor, choose,
+                              select, like better, rather have/has/had/use/choose/pick/etc,
+                              pick, go for, prioritize, value, appreciate — each conjugated,
+                              affirmative or negated) are never a live claim either — pass,
+                              14 stopping/discontinuation verbs (stop, quit, cease, abandon,
+                              give up (on), drop, discontinue, halt — each conjugated,
+                              affirmative or negated) are never a live claim either — pass.
+                              (prechecker, CLAIM_VERB_SRC, CLAIM_FUSION_VERB_SRC,
+                              CLAIM_SKIP_BEFORE_SRC, CLAIM_DESIRE_VERB_SRC,
+                              CLAIM_PREFERENCE_VERB_SRC, CLAIM_STOP_VERB_SRC, CLAIM_STRIP_WORDS,
+                              claimPhraseWords, sameWordRoot, panelEntryWordSets,
+                              sequenceMatches, phraseMatchesEntry, abilityWordsMatch)
 
-     6. INFO MODAL ENTRIES  — CAT_INFO_SAAL (moved from script_letter_of_records.js'
+     7. INFO MODAL ENTRIES  — CAT_INFO_SAAL (moved from script_letter_of_records.js'
                               CAT_INFO): the "what is this section?" text for Skills
                               & Abilities and Learning. getCatInfo in
                               script_letter_of_records.js checks this array right
@@ -97,415 +127,15 @@
 
 
 // ################################################################################
-// SECTION 3 — SKILLS & ABILITIES
-// The permanent, definitive record of what the character can actually use. Legacy
-// schema migration, mastery graduation out of Learning (passing 90% -> a plain owned entry),
-// duplicate cleanup, the graduation backstop guard, and lore-seeding for starting
-// abilities. Learning — the in-progress percentage tracker these graduate FROM — has
-// its own section (7) right below.
+// SECTION 3 — SKILLS & ABILITIES — GUARDS, MIGRATION, LORE & FORMAT
+// The deterministic rules, one-time save repairs, and world-creation seeding that keep
+// the permanent record honest. 8 groups (see file header above for the full index).
+// The actual per-world list this operates on, plus per-entry delete and fusion, now live
+// in Section 4 right below — split out because those are direct player-facing operations
+// on the list itself, rather than background guards/migrations that run on every turn.
 // ################################################################################
 
-
-// ---------- 3.1 — numbered "#N" id scheme for Skills & Abilities / Learning ----------
-// Same design as Inventory's genInvId/numFromId in script_inventory_equip.js: an entry's
-// hidden identity encodes its visible "#N" number directly, so there's exactly one source
-// of truth instead of a separate id-to-number lookup table that could drift out of sync.
-// Skills & Abilities and Learning share ONE counter/prefix rather than each getting its
-// own, because a Learning entry keeps the exact same id when it graduates into Skills &
-// Abilities (see promoteMasteredSkills) — it's a state change, not a new entry, so its
-// visible number has to survive the move unchanged too.
-// The prefix is "s" (as in "s1_x7k2p9q"), deliberately different from Inventory's "n"
-// prefix, so a Skills/Learning id and an Inventory id can never collide as strings even
-// on saves large enough that both counters reach the same number — panelHasEntryId and any
-// other cross-category id lookup can trust the prefix alone to tell the two apart.
-// panel.skillNumSeq is the running "next number to hand out" counter, persisted at the
-// panel's top level next to Inventory's panel.numSeq (see sanitizePanel/defaultPanel/
-// migrateOldPanel in script_chatroom.js — that's also where new list_add/kv entries get
-// their ids assigned via ensureCategoryIds, so it needs a branch calling genSkillId for
-// the Skills & Abilities / Learning categories the same way it already calls genInvId for
-// Inventory).
-function genSkillId(panel){
-  if(typeof panel.skillNumSeq !== 'number' || isNaN(panel.skillNumSeq)) panel.skillNumSeq = 0;
-  panel.skillNumSeq += 1;
-  return 's' + panel.skillNumSeq + '_' + Math.random().toString(36).slice(2, 9);
-}
-function numFromSkillId(id){
-  const m = /^s(\d+)_/.exec(String(id||''));
-  return m ? parseInt(m[1], 10) : null;
-}
-// ---------- 3.2 — display-only lowercase-roman-numeral formatter for Skills & Abilities / Learning ----------
-// Inventory shows its permanent hidden number as "#N" (see numFromId in
-// script_inventory_equip.js). Skills & Abilities and Learning share the exact same
-// id-encodes-number scheme (numFromSkillId above) but get their own visible face here —
-// "(i)", "(ii)", "(iii)", ... — so the two id schemes stay visually distinct on the sheet
-// even though the underlying mechanism (hidden id -> permanent number, never reassigned)
-// is identical. Called from renderPanelHtml in script_letter_of_records.js the same way
-// that file already calls numFromId/numFromSkillId directly.
-const SKILL_ROMAN_TABLE = [
-  [1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],
-  [100,'c'],[90,'xc'],[50,'l'],[40,'xl'],
-  [10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']
-];
-function toSkillRoman(num){
-  let n = parseInt(num, 10);
-  if(!n || n < 1) return '';
-  let out = '';
-  for(const [value, sym] of SKILL_ROMAN_TABLE){
-    while(n >= value){ out += sym; n -= value; }
-  }
-  return out;
-}
-// ---------- 3.3 — one-time upgrade path for legacy (pre-numbered-scheme) ids ----------
-// Any Skills & Abilities or Learning id that predates this scheme
-// (a plain genId() string, carrying no number of its own) gets replaced in place with a
-// proper numbered id. Learning is walked first and Skills & Abilities second so that, on
-// the very first load after this upgrade ships, entries are numbered in a deterministic,
-// repeatable order — order has no semantic meaning here since numbers are never
-// reassigned once handed out.
-function migrateLegacySkillIds(panel){
-  if(!panel || !panel.categories) return false;
-  let changed = false;
-  const learningKey = findExistingKey(panel.categories, 'Learning');
-  const learningCat = learningKey ? panel.categories[learningKey] : null;
-  // Bug fix: previously assumed .data existed the moment .type matched, with no fallback — a
-  // corrupted or partially-migrated save (type correct, data missing/undefined) threw here
-  // instead of degrading gracefully. Same fix mirrored below for Skills & Abilities' .data/.ids.
-  if(learningCat && learningCat.type === 'kv'){
-    if(!learningCat.data || typeof learningCat.data !== 'object') learningCat.data = {};
-    if(!learningCat.ids) learningCat.ids = {};
-    for(const k of Object.keys(learningCat.data)){
-      const id = learningCat.ids[k];
-      if(id && numFromSkillId(id) != null) continue; // already a proper numbered id
-      learningCat.ids[k] = genSkillId(panel);
-      changed = true;
-    }
-  }
-  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
-  const skillsCat = skillsKey ? panel.categories[skillsKey] : null;
-  if(skillsCat && skillsCat.type === 'list'){
-    if(!Array.isArray(skillsCat.data)) skillsCat.data = [];
-    if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
-    for(let i=0;i<skillsCat.data.length;i++){
-      const id = skillsCat.ids[i];
-      if(id && numFromSkillId(id) != null) continue; // already a proper numbered id
-      skillsCat.ids[i] = genSkillId(panel);
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-// ---------- 3.4 — per-entry delete for Skills & Abilities (the ✕ on a chip) ----------
-// Removes exactly one entry, matched by its own permanent hidden id (never by position or
-// text) — same targeting approach as every other id-based lookup in this file, and mirrors
-// deleteInventoryItemById in script_inventory_equip.js. Learning entries are untouched by
-// this (they haven't graduated yet, so there's nothing permanent there to delete); this only
-// ever removes from the permanent Skills & Abilities list itself.
-// Caller (the panelContent click handler in script_letter_of_records.js) is responsible for
-// calling savePanel and repainting afterward — this function only mutates the in-memory panel.
-function deleteSkillEntryById(panel, id){
-  if(!panel || !panel.categories || !id) return false;
-  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
-  const skillsCat = skillsKey ? panel.categories[skillsKey] : null;
-  if(!skillsCat || skillsCat.type !== 'list' || !Array.isArray(skillsCat.ids)) return false;
-  const idx = skillsCat.ids.indexOf(id);
-  if(idx === -1) return false;
-  // Bug fix: ids and data are two parallel arrays kept in sync by convention only — nothing
-  // enforced that. If they were ever to drift out of sync (a partial migration, an earlier bug,
-  // a hand-edited save), blindly splicing data at the same idx silently deleted the WRONG entry
-  // instead of failing loudly. Refuse rather than guess.
-  if(!Array.isArray(skillsCat.data) || idx >= skillsCat.data.length){
-    console.warn(`[skill delete] ids/data out of sync for Skills & Abilities (id index ${idx}, data length ${skillsCat.data ? skillsCat.data.length : 'n/a'}) — refusing to delete to avoid removing the wrong entry`);
-    return false;
-  }
-  skillsCat.ids.splice(idx, 1);
-  skillsCat.data.splice(idx, 1);
-  return true;
-}
-
-
-// ---------- 3.5 — one-time structural migration for older saves ----------
-// Earlier versions tracked "Skills & Abilities" as a percentage kv category, and let the AI
-// freely invent a separate list category for owned techniques (e.g. "Jutsu & Techniques").
-// The current design splits these into two fixed categories: "Learning" (kv, in-progress
-// percentage tracking, only appears once training actually starts) and "Skills & Abilities"
-// (list, the permanent definitive record of everything the character can actually use). This
-// folds any old-style data into the new shape the first time an old save is loaded.
-function migrateSkillCategoryNames(panel){
-  if(!panel || !panel.categories) return false;
-  let changed = false;
-  const oldSkillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
-  if(oldSkillsKey && panel.categories[oldSkillsKey].type === 'kv'){
-    const oldCat = panel.categories[oldSkillsKey];
-    const oldData = oldCat.data || {};
-    if(Object.keys(oldData).length){
-      const learningKey = findExistingKey(panel.categories, 'Learning') || 'Learning';
-      if(!panel.categories[learningKey]) panel.categories[learningKey] = { type:'kv', data:{}, ids:{} };
-      const learningCat = panel.categories[learningKey];
-      if(!learningCat.ids) learningCat.ids = {};
-      for(const [k,v] of Object.entries(oldData)){
-        const existingK = findExistingKey(learningCat.data, k);
-        const targetK = existingK || k;
-        learningCat.data[targetK] = v;
-        // carries the entry's existing ID across the migration rather than minting a fresh
-        // one, so its identity survives the schema change intact. A freshly-minted id here
-        // uses the numbered Skills/Learning scheme (genSkillId), not the old bare genId(),
-        // so an old-style save gets its first "#N" number the moment it's touched by this
-        // migration rather than needing a second pass from migrateLegacySkillIds.
-        learningCat.ids[targetK] = learningCat.ids[targetK] || (oldCat.ids && oldCat.ids[k]) || genSkillId(panel);
-      }
-    }
-    delete panel.categories[oldSkillsKey];
-    changed = true;
-  }
-  const jutsuKey = Object.keys(panel.categories).find(k => /^jutsu/i.test(k.trim()));
-  if(jutsuKey){
-    const jutsuCat = panel.categories[jutsuKey];
-    const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities') || 'Skills & Abilities';
-    if(!panel.categories[skillsKey]) panel.categories[skillsKey] = { type:'list', data:[], ids:[] };
-    const skillsCat = panel.categories[skillsKey];
-    if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
-    if(jutsuCat.type === 'list'){
-      (jutsuCat.data||[]).forEach((it,i)=>{
-        if(!skillsCat.data.includes(it)){
-          skillsCat.data.push(it);
-          skillsCat.ids.push((jutsuCat.ids && jutsuCat.ids[i]) || genSkillId(panel));
-        }
-      });
-    }else if(jutsuCat.type === 'kv'){
-      Object.entries(jutsuCat.data||{}).forEach(([k,v])=>{
-        const entry = `${k}: ${v}`;
-        if(!skillsCat.data.includes(entry)){
-          skillsCat.data.push(entry);
-          skillsCat.ids.push((jutsuCat.ids && jutsuCat.ids[k]) || genSkillId(panel));
-        }
-      });
-    }
-    delete panel.categories[jutsuKey];
-    changed = true;
-  }
-  return changed;
-}
-
-
-// ---------- 3.6 — mastery graduation out of Learning ----------
-// A "Learning" entry that PASSES 90% graduates automatically: it's removed from Learning
-// and added to Skills & Abilities as a normal, permanently-usable entry. "Passes" means
-// strictly greater than 90 — landing exactly on 90% (e.g. after 9 practice reps at a flat
-// +10% each) is not enough yet; the very next confirmed rep (→100%) or anything else that
-// pushes it above 90 is what triggers graduation.
-function promoteMasteredSkills(panel){
-  if(!panel || !panel.categories) return false;
-  const learningKey = findExistingKey(panel.categories, 'Learning');
-  if(!learningKey) return false;
-  const learningCat = panel.categories[learningKey];
-  if(!learningCat || learningCat.type !== 'kv') return false;
-  if(!learningCat.ids) learningCat.ids = {};
-  // Numeric >90 rather than an exact "100%" string match — ANY value that ends up above 90,
-  // however it got there (a normal +10% step landing on 100, a resync correction, a migration,
-  // or a bug that overshoots past 100), must graduate. This is the only path that moves an
-  // entry out of Learning, so a strict ">=100 only" check here was a single point of failure:
-  // a value that overshot 100 from some other code path, or one that was intentionally allowed
-  // to graduate as soon as it clears 90, would otherwise get stuck in Learning forever.
-  const masteredKeys = Object.keys(learningCat.data).filter(k => {
-    const n = parseFloat(String(learningCat.data[k]).replace('%','').trim());
-    return !isNaN(n) && n > 90;
-  });
-  if(masteredKeys.length === 0) return false;
-  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities') || 'Skills & Abilities';
-  if(!panel.categories[skillsKey]) panel.categories[skillsKey] = { type:'list', data:[], ids:[] };
-  const skillsCat = panel.categories[skillsKey];
-  if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
-  masteredKeys.forEach(k=>{
-    const carriedId = learningCat.ids[k];
-    delete learningCat.data[k];
-    delete learningCat.ids[k];
-    // Identity-preserving comparison (see normalizeSkillIdentity above) — a fused/tagged
-    // variant of an owned skill (e.g. "Fireball (Fusion)" graduating while plain "Fireball" is
-    // already owned) must NOT be treated as the same entry and silently dropped here.
-    const already = skillsCat.data.some(it => normalizeSkillIdentity(it) === normalizeSkillIdentity(k));
-    if(!already){
-      skillsCat.data.push(k);
-      // the graduated skill keeps the SAME hidden ID it had while it was a Learning entry —
-      // graduating from a percentage bar to a plain owned ability is a state change, not a
-      // new entry, so nothing downstream should treat it as having reset. A missing
-      // carriedId (only possible for a pre-numbered-scheme legacy save that skipped the
-      // migration) falls back to a fresh genSkillId rather than the old bare genId(), so
-      // it still comes out with a proper "#N" number.
-      skillsCat.ids.push(carriedId || genSkillId(panel));
-    }
-  });
-  return true;
-}
-
-
-// ---------- 3.7 — duplicate-cleanup repair ----------
-// One-time repair for saves affected by a past bug where a skill could get added to Skills &
-// Abilities while still sitting at 90% or below in Learning (guardSkillGraduation now prevents
-// this going forward — see its comment above). Removes any Skills & Abilities entry that still
-// has a matching not-yet-passed-90% Learning entry, so a skill in progress no longer also shows
-// up as already mastered. Uses the same loose-label matching as the guard itself.
-function repairDuplicateSkills(panel){
-  if(!panel || !panel.categories) return false;
-  const learningKey = findExistingKey(panel.categories, 'Learning');
-  const learningCat = learningKey ? panel.categories[learningKey] : null;
-  if(!learningCat || learningCat.type !== 'kv') return false;
-  const inProgress = Object.entries(learningCat.data)
-    .filter(([,v]) => { const n = parseInt(String(v).trim(), 10); return !isNaN(n) && n <= 90; })
-    .map(([k]) => normalizeSkillIdentity(k))
-    .filter(Boolean);
-  if(!inProgress.length) return false;
-  let changed = false;
-  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
-  const skillsCat = skillsKey ? panel.categories[skillsKey] : null;
-  if(!skillsCat || skillsCat.type !== 'list') return false;
-  if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
-  const keptData = [], keptIds = [];
-  skillsCat.data.forEach((it, i)=>{
-    // Identity-preserving comparison (see normalizeSkillIdentity above) — an owned, mastered
-    // "Ice Spike" must never be deleted just because an unrelated, still-in-progress
-    // "Ice Spike (Fusion)" happens to share a base name in Learning.
-    const norm = normalizeSkillIdentity(it);
-    const stillLearning = inProgress.some(k => norm===k);
-    if(stillLearning){ changed = true; return; }
-    keptData.push(it);
-    keptIds.push(skillsCat.ids[i]);
-  });
-  if(changed){ skillsCat.data = keptData; skillsCat.ids = keptIds; }
-  return changed;
-}
-
-
-// ---------- 3.8 — graduation backstop guard ----------
-// Hard code-level guard: a skill can only enter "Skills & Abilities" once it has
-// actually graduated (PASSED 90% in "Learning" — strictly greater than 90, not merely reached
-// it) — never the moment training starts, and never just because the AI decided to add it
-// directly. The system prompt already tells the model not to do this, but the background model
-// does it anyway from time to time, which is what causes the same technique to show up both as
-// a 10%/16%/44%/90% bar in "Learning" AND as a fully-usable entry in "Skills & Abilities" at
-// the same time. This strips any proposed list_add to "Skills & Abilities" that names something
-// still at 90% or below in "Learning" — checking BOTH the sheet as it stood before this turn
-// AND this turn's own proposed Learning changes (a skill can be added to Learning at, say, 10%
-// and to Skills & Abilities in the very same response — the old panel alone wouldn't catch
-// that, since the entry didn't exist yet before this turn). promoteMasteredSkills() is the only
-// thing allowed to move an entry across once it actually passes 90%.
-// (normalizeSkillLabel is also relied on by listedAbilityNames in the Inventory section above,
-// which is why this whole guard block sits after Inventory rather than before it.)
-function normalizeSkillLabel(s){
-  return String(s||'')
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, ' ') // drop parenthetical notes like "(Innate Power)"
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-// ---------- identity-preserving comparator (bug fix) ----------
-// normalizeSkillLabel is intentionally loose — it strips ALL parenthetical content so that
-// mention/graduation checks aren't thrown off by a tag the player would never type themselves.
-// That looseness is wrong, though, for any check that's deciding whether two SHEET ENTRIES are
-// the same entry: "Fireball" and "Fireball (Fusion)" are two genuinely different abilities (one
-// never consumes the other — see 3.11), but normalizeSkillLabel collapses them to the identical
-// string. Used against normalizeSkillLabel, that collision previously caused two separate bugs:
-// a freshly-graduated entry silently vanishing because it looked like a pre-existing duplicate
-// (promoteMasteredSkills, 3.6), and a legitimately-owned entry getting deleted because an
-// unrelated, still-in-progress Learning entry merely shared a base name (repairDuplicateSkills,
-// 3.7). This keeps parentheses in place (only lowercasing/trimming/collapsing whitespace) so a
-// reserved or fusion tag remains part of an entry's identity, while still tolerating harmless
-// case/punctuation/whitespace drift between turns. Any check comparing two SHEET entries for
-// sameness should use this; normalizeSkillLabel stays reserved for "does the player's own text
-// mention this skill" style loose matching, where stripping the tag is correct.
-function normalizeSkillIdentity(s){
-  return String(s||'')
-    .toLowerCase()
-    .replace(/[^a-z0-9()\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-function guardSkillGraduation(data, panel){
-  if(!data || !data.categories) return data;
-  // Bug fix — cross-guard dependency: this guard's "everInLearning"/"inProgress" picture is
-  // built from THIS TURN'S OWN proposed Learning kv update, which is only trustworthy once
-  // guardSkillProgress (4.2) has already screened it — that's the guard that strips a bogus,
-  // un-earned percentage (no genuine study/practice phrase behind it) out of the same `data`
-  // object. Every call site in this codebase happens to invoke guardSkillProgress immediately
-  // before guardSkillGraduation, but nothing enforced that ordering — a future or third-party
-  // call site invoking this guard on its own would let an unearned Learning percentage (e.g.
-  // Learning:{"X":"95%"} with no practice phrase behind it, proposed in the same response as
-  // Skills & Abilities:{list_add:["X"]}) sail through as "already passed 90%, so not still
-  // learning" and "has come through Learning", graduating a brand-new ability with zero actual
-  // training. Rather than trust caller ordering, screen it here too if it hasn't been already
-  // (guardSkillProgress marks `data` once it has run, so this is a no-op — not a double
-  // application — on every normal call site).
-  if(data && !data.__skillProgressScreened){
-    console.warn('[skill guard] guardSkillGraduation ran before guardSkillProgress had screened this update — screening now defensively');
-    guardSkillProgress(data, panel, '', false);
-  }
-  const learningKey = panel && panel.categories ? findExistingKey(panel.categories, 'Learning') : null;
-  const learningCat = learningKey ? panel.categories[learningKey] : null;
-  // Start from the sheet as it stood before this turn.
-  // Identity-preserving keys (see normalizeSkillIdentity above) throughout this guard — a
-  // proposed plain "Fireball" must never be blocked or waved through just because an unrelated
-  // "Fireball (Fusion)" happens to sit in Learning or Skills & Abilities under the same base name.
-  const merged = {}; // identity-normalized label -> percentage number
-  if(learningCat && learningCat.type === 'kv'){
-    for(const [k,v] of Object.entries(learningCat.data)){
-      const n = parseInt(String(v).trim(), 10);
-      if(!isNaN(n)) merged[normalizeSkillIdentity(k)] = n;
-    }
-  }
-  // Overlay this turn's own proposed Learning changes (new entries and updates alike) — these
-  // take precedence since they reflect what the sheet will actually be after this update.
-  const dataLearningKey = findExistingKey(data.categories, 'Learning');
-  const dataLearningUpdate = dataLearningKey ? data.categories[dataLearningKey] : null;
-  if(dataLearningUpdate && dataLearningUpdate.kv && typeof dataLearningUpdate.kv === 'object'){
-    for(const [k,v] of Object.entries(dataLearningUpdate.kv)){
-      const n = parseInt(String(v).trim(), 10);
-      if(!isNaN(n)) merged[normalizeSkillIdentity(k)] = n;
-    }
-  }
-  const inProgress = Object.entries(merged).filter(([,n]) => n <= 90).map(([k]) => k).filter(Boolean);
-  // Everything that has EVER existed in Learning — in-progress and already-mastered alike,
-  // this turn or before. A skill has to show up here to count as having "come through"
-  // Learning at some point in play.
-  const everInLearning = Object.keys(merged).filter(Boolean);
-  // Anything already sitting in Skills & Abilities is pre-existing/legitimate (world seeding
-  // via seedSkillsFromLore, or something that graduated correctly in the past) — this guard
-  // only needs to catch BRAND-NEW proposed entries, not re-flag ones already on the sheet.
-  const skillsKeyExisting = panel && panel.categories ? findExistingKey(panel.categories, 'Skills & Abilities') : null;
-  const skillsCatExisting = skillsKeyExisting ? panel.categories[skillsKeyExisting] : null;
-  const alreadyOwned = (skillsCatExisting && skillsCatExisting.type === 'list' && Array.isArray(skillsCatExisting.data))
-    ? skillsCatExisting.data.map(normalizeSkillIdentity).filter(Boolean)
-    : [];
-  for(const [catName, catUpdate] of Object.entries(data.categories)){
-    if(!/^skills?(\s|&|$)/i.test(catName.trim())) continue;
-    if(!catUpdate || !Array.isArray(catUpdate.list_add)) continue;
-    catUpdate.list_add = catUpdate.list_add.filter(it=>{
-      const norm = normalizeSkillIdentity(it);
-      const stillLearning = inProgress.some(k => norm===k);
-      if(stillLearning){
-        console.warn(`[skill guard] blocked "${it}" from entering Skills & Abilities — still in Learning at 90% or below`);
-        return false;
-      }
-      const alreadyOnSheet = alreadyOwned.some(k => norm===k);
-      if(alreadyOnSheet) return true; // not actually new — leave it alone
-      // Brand-new entry that was never in Learning at all (this turn or before), and isn't
-      // already owned. Training always has to pass through Learning first during play — the
-      // only other legitimate way to own a skill is world-creation seeding (seedSkillsFromLore),
-      // which never runs through this guard, so anything reaching here is the AI trying to grant
-      // an ability directly (e.g. "buying the book grants the power"). Block it.
-      const everPassedThroughLearning = everInLearning.some(k => norm===k);
-      if(!everPassedThroughLearning){
-        console.warn(`[skill guard] blocked "${it}" from entering Skills & Abilities — never appeared in Learning first`);
-        return false;
-      }
-      return true;
-    });
-    if(catUpdate.list_add.length === 0) delete catUpdate.list_add;
-  }
-  return data;
-}
-
-
+// ============ GROUP 1 — Item-vs-power routing backstop (was 3.9) ============
 // ---------- 3.9 — item-vs-power backstop: keeps physical objects out of Skills & Abilities ----------
 // Hard code-level guard: "Skills & Abilities" is only for something the character's
 // own body or mind can do — a power, jutsu, spell, technique, invocable mark/rune/sigil, or a
@@ -584,6 +214,9 @@ function guardItemVsPowerRouting(data){
 }
 
 
+
+
+// ============ GROUP 2 — Lore-seeding for starting abilities (was 3.10) ============
 // ---------- 3.10 — lore seeding: starting abilities filled in before play begins ----------
 // For the same underlying reason seedTimelineFromLore existed (see that module below):
 // anything stated in the world's own setup text (an inborn bloodline power, a technique the
@@ -708,11 +341,547 @@ function entryGroundedInLore(label, loreText, contextRe){
   return contextRe.test(lore.slice(start, end));
 }
 
+
+
+
+// ============ GROUP 3 — Mastery graduation out of Learning (was 3.6) ============
+// ---------- 3.6 — mastery graduation out of Learning ----------
+// A "Learning" entry that PASSES 90% graduates automatically: it's removed from Learning
+// and added to Skills & Abilities as a normal, permanently-usable entry. "Passes" means
+// strictly greater than 90 — landing exactly on 90% (e.g. after 9 practice reps at a flat
+// +10% each) is not enough yet; the very next confirmed rep (→100%) or anything else that
+// pushes it above 90 is what triggers graduation.
+function promoteMasteredSkills(panel){
+  if(!panel || !panel.categories) return false;
+  const learningKey = findExistingKey(panel.categories, 'Learning');
+  if(!learningKey) return false;
+  const learningCat = panel.categories[learningKey];
+  if(!learningCat || learningCat.type !== 'kv') return false;
+  if(!learningCat.ids) learningCat.ids = {};
+  // Numeric >90 rather than an exact "100%" string match — ANY value that ends up above 90,
+  // however it got there (a normal +10% step landing on 100, a resync correction, a migration,
+  // or a bug that overshoots past 100), must graduate. This is the only path that moves an
+  // entry out of Learning, so a strict ">=100 only" check here was a single point of failure:
+  // a value that overshot 100 from some other code path, or one that was intentionally allowed
+  // to graduate as soon as it clears 90, would otherwise get stuck in Learning forever.
+  const masteredKeys = Object.keys(learningCat.data).filter(k => {
+    const n = parseFloat(String(learningCat.data[k]).replace('%','').trim());
+    return !isNaN(n) && n > 90;
+  });
+  if(masteredKeys.length === 0) return false;
+  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities') || 'Skills & Abilities';
+  if(!panel.categories[skillsKey]) panel.categories[skillsKey] = { type:'list', data:[], ids:[] };
+  const skillsCat = panel.categories[skillsKey];
+  if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
+  masteredKeys.forEach(k=>{
+    const carriedId = learningCat.ids[k];
+    delete learningCat.data[k];
+    delete learningCat.ids[k];
+    // Identity-preserving comparison (see normalizeSkillIdentity above) — a fused/tagged
+    // variant of an owned skill (e.g. "Fireball (Fusion)" graduating while plain "Fireball" is
+    // already owned) must NOT be treated as the same entry and silently dropped here.
+    const already = skillsCat.data.some(it => normalizeSkillIdentity(it) === normalizeSkillIdentity(k));
+    if(!already){
+      skillsCat.data.push(k);
+      // the graduated skill keeps the SAME hidden ID it had while it was a Learning entry —
+      // graduating from a percentage bar to a plain owned ability is a state change, not a
+      // new entry, so nothing downstream should treat it as having reset. A missing
+      // carriedId (only possible for a pre-numbered-scheme legacy save that skipped the
+      // migration) falls back to a fresh genSkillId rather than the old bare genId(), so
+      // it still comes out with a proper "#N" number.
+      skillsCat.ids.push(carriedId || genSkillId(panel));
+    }
+  });
+  return true;
+}
+
+
+
+
+// ============ GROUP 4 — Id numbering scheme + roman-numeral display (was 3.1 + 3.2) ============
+// MERGED (per request): numbering and the roman-numeral display used to be two separate
+// steps — genSkillId minted the hidden id at creation time, and toSkillRoman(numFromSkillId(id))
+// re-derived the roman numeral from scratch every single time something was rendered. That
+// meant an entry effectively had two things "assigned" to it (a hidden id, and a roman numeral
+// re-computed on demand) instead of one. Now there is only ONE assignment: the moment
+// genSkillId mints an entry's hidden id, it also computes that entry's roman numeral right then
+// and bakes it into the id string itself. Nothing downstream ever recomputes a roman numeral
+// from a number again — it just reads the numeral straight out of the id it already has.
+//
+// Id shape: "s<N>_<roman>_<random>", e.g. "s7_vii_x7k2p9q"
+//   - "s"      — category prefix (Skills & Abilities / Learning), same role as before.
+//   - "<N>"    — the arabic sequence number, kept for internal ordering/lookups
+//                (numFromSkillId still reads this part, unchanged).
+//   - "<roman>"— the SAME number, pre-rendered as lowercase roman numerals ("vii") and
+//                embedded right in the id — this is the piece that used to be recomputed
+//                separately every render via toSkillRoman(numFromSkillId(id)). Outward-facing
+//                display just wraps this in parentheses ("(vii)"); nothing recomputes it.
+//   - "<random>" — the original hidden uniqueness suffix, still present, still hidden — the
+//                roman numeral rides alongside it inside the same id, it doesn't replace it.
+// So: outside, what's shown is the roman numeral (wrapped in parens for display); inside that
+// same id, still tucked away, is the hidden random suffix — one id, minted once, carries both.
+function genSkillId(panel){
+  if(typeof panel.skillNumSeq !== 'number' || isNaN(panel.skillNumSeq)) panel.skillNumSeq = 0;
+  panel.skillNumSeq += 1;
+  const num = panel.skillNumSeq;
+  const roman = toSkillRoman(num); // computed exactly once, right here, at mint time
+  return 's' + num + '_' + roman + '_' + Math.random().toString(36).slice(2, 9);
+}
+function numFromSkillId(id){
+  const m = /^s(\d+)_/.exec(String(id||''));
+  return m ? parseInt(m[1], 10) : null;
+}
+// ---------- roman-numeral computation ----------
+// Kept as its own function because something still has to compute a roman numeral the FIRST
+// time — genSkillId calls this exactly once, at creation, to bake the result into the id (see
+// above). It's also the fallback path below for ids minted before this merge existed.
+const SKILL_ROMAN_TABLE = [
+  [1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],
+  [100,'c'],[90,'xc'],[50,'l'],[40,'xl'],
+  [10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']
+];
+function toSkillRoman(num){
+  let n = parseInt(num, 10);
+  if(!n || n < 1) return '';
+  let out = '';
+  for(const [value, sym] of SKILL_ROMAN_TABLE){
+    while(n >= value){ out += sym; n -= value; }
+  }
+  return out;
+}
+// ---------- reading the roman numeral back out of an id (replaces toSkillRoman(numFromSkillId(id)) at render time) ----------
+// This is what renderPanelHtml (script_letter_of_records.js) should call now instead of chaining
+// toSkillRoman(numFromSkillId(id)) — the numeral is already sitting inside the id from the
+// moment it was minted, so this just reads it out rather than recomputing it.
+// Backward-compatible with ids minted BEFORE this merge (the older two-part "s<N>_<random>"
+// shape, with no embedded roman segment): if the middle roman segment isn't there, this falls
+// back to computing it the old way, so a save file from before this change still displays
+// correctly — it just wasn't minted with the numeral pre-baked in.
+function romanFromSkillId(id){
+  const m = /^s\d+_([a-z]+)_/.exec(String(id||''));
+  if(m) return m[1];
+  const num = numFromSkillId(id);
+  return num != null ? toSkillRoman(num) : '';
+}
+
+
+
+
+// ============ GROUP 5 — Graduation backstop guard (anti-cheat) (was 3.8) ============
+// ---------- 3.8 — graduation backstop guard ----------
+// Hard code-level guard: a skill can only enter "Skills & Abilities" once it has
+// actually graduated (PASSED 90% in "Learning" — strictly greater than 90, not merely reached
+// it) — never the moment training starts, and never just because the AI decided to add it
+// directly. The system prompt already tells the model not to do this, but the background model
+// does it anyway from time to time, which is what causes the same technique to show up both as
+// a 10%/16%/44%/90% bar in "Learning" AND as a fully-usable entry in "Skills & Abilities" at
+// the same time. This strips any proposed list_add to "Skills & Abilities" that names something
+// still at 90% or below in "Learning" — checking BOTH the sheet as it stood before this turn
+// AND this turn's own proposed Learning changes (a skill can be added to Learning at, say, 10%
+// and to Skills & Abilities in the very same response — the old panel alone wouldn't catch
+// that, since the entry didn't exist yet before this turn). promoteMasteredSkills() is the only
+// thing allowed to move an entry across once it actually passes 90%.
+// (normalizeSkillLabel is also relied on by listedAbilityNames in the Inventory section above,
+// which is why this whole guard block sits after Inventory rather than before it.)
+function normalizeSkillLabel(s){
+  return String(s||'')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ') // drop parenthetical notes like "(Innate Power)"
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+// ---------- identity-preserving comparator (bug fix) ----------
+// normalizeSkillLabel is intentionally loose — it strips ALL parenthetical content so that
+// mention/graduation checks aren't thrown off by a tag the player would never type themselves.
+// That looseness is wrong, though, for any check that's deciding whether two SHEET ENTRIES are
+// the same entry: "Fireball" and "Fireball (Fusion)" are two genuinely different abilities (one
+// never consumes the other — see 3.11), but normalizeSkillLabel collapses them to the identical
+// string. Used against normalizeSkillLabel, that collision previously caused two separate bugs:
+// a freshly-graduated entry silently vanishing because it looked like a pre-existing duplicate
+// (promoteMasteredSkills, 3.6), and a legitimately-owned entry getting deleted because an
+// unrelated, still-in-progress Learning entry merely shared a base name (repairDuplicateSkills,
+// 3.7). This keeps parentheses in place (only lowercasing/trimming/collapsing whitespace) so a
+// reserved or fusion tag remains part of an entry's identity, while still tolerating harmless
+// case/punctuation/whitespace drift between turns. Any check comparing two SHEET entries for
+// sameness should use this; normalizeSkillLabel stays reserved for "does the player's own text
+// mention this skill" style loose matching, where stripping the tag is correct.
+function normalizeSkillIdentity(s){
+  return String(s||'')
+    .toLowerCase()
+    .replace(/[^a-z0-9()\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function guardSkillGraduation(data, panel){
+  if(!data || !data.categories) return data;
+  // Bug fix — cross-guard dependency: this guard's "everInLearning"/"inProgress" picture is
+  // built from THIS TURN'S OWN proposed Learning kv update, which is only trustworthy once
+  // guardSkillProgress (5.2) has already screened it — that's the guard that strips a bogus,
+  // un-earned percentage (no genuine study/practice phrase behind it) out of the same `data`
+  // object. Every call site in this codebase happens to invoke guardSkillProgress immediately
+  // before guardSkillGraduation, but nothing enforced that ordering — a future or third-party
+  // call site invoking this guard on its own would let an unearned Learning percentage (e.g.
+  // Learning:{"X":"95%"} with no practice phrase behind it, proposed in the same response as
+  // Skills & Abilities:{list_add:["X"]}) sail through as "already passed 90%, so not still
+  // learning" and "has come through Learning", graduating a brand-new ability with zero actual
+  // training. Rather than trust caller ordering, screen it here too if it hasn't been already
+  // (guardSkillProgress marks `data` once it has run, so this is a no-op — not a double
+  // application — on every normal call site).
+  if(data && !data.__skillProgressScreened){
+    console.warn('[skill guard] guardSkillGraduation ran before guardSkillProgress had screened this update — screening now defensively');
+    guardSkillProgress(data, panel, '', false);
+  }
+  const learningKey = panel && panel.categories ? findExistingKey(panel.categories, 'Learning') : null;
+  const learningCat = learningKey ? panel.categories[learningKey] : null;
+  // Start from the sheet as it stood before this turn.
+  // Identity-preserving keys (see normalizeSkillIdentity above) throughout this guard — a
+  // proposed plain "Fireball" must never be blocked or waved through just because an unrelated
+  // "Fireball (Fusion)" happens to sit in Learning or Skills & Abilities under the same base name.
+  const merged = {}; // identity-normalized label -> percentage number
+  if(learningCat && learningCat.type === 'kv'){
+    for(const [k,v] of Object.entries(learningCat.data)){
+      const n = parseInt(String(v).trim(), 10);
+      if(!isNaN(n)) merged[normalizeSkillIdentity(k)] = n;
+    }
+  }
+  // Overlay this turn's own proposed Learning changes (new entries and updates alike) — these
+  // take precedence since they reflect what the sheet will actually be after this update.
+  const dataLearningKey = findExistingKey(data.categories, 'Learning');
+  const dataLearningUpdate = dataLearningKey ? data.categories[dataLearningKey] : null;
+  if(dataLearningUpdate && dataLearningUpdate.kv && typeof dataLearningUpdate.kv === 'object'){
+    for(const [k,v] of Object.entries(dataLearningUpdate.kv)){
+      const n = parseInt(String(v).trim(), 10);
+      if(!isNaN(n)) merged[normalizeSkillIdentity(k)] = n;
+    }
+  }
+  const inProgress = Object.entries(merged).filter(([,n]) => n <= 90).map(([k]) => k).filter(Boolean);
+  // Everything that has EVER existed in Learning — in-progress and already-mastered alike,
+  // this turn or before. A skill has to show up here to count as having "come through"
+  // Learning at some point in play.
+  const everInLearning = Object.keys(merged).filter(Boolean);
+  // Anything already sitting in Skills & Abilities is pre-existing/legitimate (world seeding
+  // via seedSkillsFromLore, or something that graduated correctly in the past) — this guard
+  // only needs to catch BRAND-NEW proposed entries, not re-flag ones already on the sheet.
+  const skillsKeyExisting = panel && panel.categories ? findExistingKey(panel.categories, 'Skills & Abilities') : null;
+  const skillsCatExisting = skillsKeyExisting ? panel.categories[skillsKeyExisting] : null;
+  const alreadyOwned = (skillsCatExisting && skillsCatExisting.type === 'list' && Array.isArray(skillsCatExisting.data))
+    ? skillsCatExisting.data.map(normalizeSkillIdentity).filter(Boolean)
+    : [];
+  for(const [catName, catUpdate] of Object.entries(data.categories)){
+    if(!/^skills?(\s|&|$)/i.test(catName.trim())) continue;
+    if(!catUpdate || !Array.isArray(catUpdate.list_add)) continue;
+    catUpdate.list_add = catUpdate.list_add.filter(it=>{
+      const norm = normalizeSkillIdentity(it);
+      const stillLearning = inProgress.some(k => norm===k);
+      if(stillLearning){
+        console.warn(`[skill guard] blocked "${it}" from entering Skills & Abilities — still in Learning at 90% or below`);
+        return false;
+      }
+      const alreadyOnSheet = alreadyOwned.some(k => norm===k);
+      if(alreadyOnSheet) return true; // not actually new — leave it alone
+      // Brand-new entry that was never in Learning at all (this turn or before), and isn't
+      // already owned. Training always has to pass through Learning first during play — the
+      // only other legitimate way to own a skill is world-creation seeding (seedSkillsFromLore),
+      // which never runs through this guard, so anything reaching here is the AI trying to grant
+      // an ability directly (e.g. "buying the book grants the power"). Block it.
+      const everPassedThroughLearning = everInLearning.some(k => norm===k);
+      if(!everPassedThroughLearning){
+        console.warn(`[skill guard] blocked "${it}" from entering Skills & Abilities — never appeared in Learning first`);
+        return false;
+      }
+      return true;
+    });
+    if(catUpdate.list_add.length === 0) delete catUpdate.list_add;
+  }
+  return data;
+}
+
+
+
+
+// ============ GROUP 6 — Save-file cleanup / migration (3.5, then 3.3, then 3.7) (was 3.5, 3.3, 3.7) ============
+// ---- 7a (was 3.5) — legacy structural migration ----
+// ---------- 3.5 — one-time structural migration for older saves ----------
+// Earlier versions tracked "Skills & Abilities" as a percentage kv category, and let the AI
+// freely invent a separate list category for owned techniques (e.g. "Jutsu & Techniques").
+// The current design splits these into two fixed categories: "Learning" (kv, in-progress
+// percentage tracking, only appears once training actually starts) and "Skills & Abilities"
+// (list, the permanent definitive record of everything the character can actually use). This
+// folds any old-style data into the new shape the first time an old save is loaded.
+function migrateSkillCategoryNames(panel){
+  if(!panel || !panel.categories) return false;
+  let changed = false;
+  const oldSkillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
+  if(oldSkillsKey && panel.categories[oldSkillsKey].type === 'kv'){
+    const oldCat = panel.categories[oldSkillsKey];
+    const oldData = oldCat.data || {};
+    if(Object.keys(oldData).length){
+      const learningKey = findExistingKey(panel.categories, 'Learning') || 'Learning';
+      if(!panel.categories[learningKey]) panel.categories[learningKey] = { type:'kv', data:{}, ids:{} };
+      const learningCat = panel.categories[learningKey];
+      if(!learningCat.ids) learningCat.ids = {};
+      for(const [k,v] of Object.entries(oldData)){
+        const existingK = findExistingKey(learningCat.data, k);
+        const targetK = existingK || k;
+        learningCat.data[targetK] = v;
+        // carries the entry's existing ID across the migration rather than minting a fresh
+        // one, so its identity survives the schema change intact. A freshly-minted id here
+        // uses the numbered Skills/Learning scheme (genSkillId), not the old bare genId(),
+        // so an old-style save gets its first "#N" number the moment it's touched by this
+        // migration rather than needing a second pass from migrateLegacySkillIds.
+        learningCat.ids[targetK] = learningCat.ids[targetK] || (oldCat.ids && oldCat.ids[k]) || genSkillId(panel);
+      }
+    }
+    delete panel.categories[oldSkillsKey];
+    changed = true;
+  }
+  const jutsuKey = Object.keys(panel.categories).find(k => /^jutsu/i.test(k.trim()));
+  if(jutsuKey){
+    const jutsuCat = panel.categories[jutsuKey];
+    const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities') || 'Skills & Abilities';
+    if(!panel.categories[skillsKey]) panel.categories[skillsKey] = { type:'list', data:[], ids:[] };
+    const skillsCat = panel.categories[skillsKey];
+    if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
+    if(jutsuCat.type === 'list'){
+      (jutsuCat.data||[]).forEach((it,i)=>{
+        if(!skillsCat.data.includes(it)){
+          skillsCat.data.push(it);
+          skillsCat.ids.push((jutsuCat.ids && jutsuCat.ids[i]) || genSkillId(panel));
+        }
+      });
+    }else if(jutsuCat.type === 'kv'){
+      Object.entries(jutsuCat.data||{}).forEach(([k,v])=>{
+        const entry = `${k}: ${v}`;
+        if(!skillsCat.data.includes(entry)){
+          skillsCat.data.push(entry);
+          skillsCat.ids.push((jutsuCat.ids && jutsuCat.ids[k]) || genSkillId(panel));
+        }
+      });
+    }
+    delete panel.categories[jutsuKey];
+    changed = true;
+  }
+  return changed;
+}
+
+// ---- 7b (was 3.3) — legacy id migration ----
+// ---------- 3.3 — one-time upgrade path for legacy (pre-numbered-scheme) ids ----------
+// Any Skills & Abilities or Learning id that predates this scheme
+// (a plain genId() string, carrying no number of its own) gets replaced in place with a
+// proper numbered id. Learning is walked first and Skills & Abilities second so that, on
+// the very first load after this upgrade ships, entries are numbered in a deterministic,
+// repeatable order — order has no semantic meaning here since numbers are never
+// reassigned once handed out.
+function migrateLegacySkillIds(panel){
+  if(!panel || !panel.categories) return false;
+  let changed = false;
+  const learningKey = findExistingKey(panel.categories, 'Learning');
+  const learningCat = learningKey ? panel.categories[learningKey] : null;
+  // Bug fix: previously assumed .data existed the moment .type matched, with no fallback — a
+  // corrupted or partially-migrated save (type correct, data missing/undefined) threw here
+  // instead of degrading gracefully. Same fix mirrored below for Skills & Abilities' .data/.ids.
+  if(learningCat && learningCat.type === 'kv'){
+    if(!learningCat.data || typeof learningCat.data !== 'object') learningCat.data = {};
+    if(!learningCat.ids) learningCat.ids = {};
+    for(const k of Object.keys(learningCat.data)){
+      const id = learningCat.ids[k];
+      if(id && numFromSkillId(id) != null) continue; // already a proper numbered id
+      learningCat.ids[k] = genSkillId(panel);
+      changed = true;
+    }
+  }
+  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
+  const skillsCat = skillsKey ? panel.categories[skillsKey] : null;
+  if(skillsCat && skillsCat.type === 'list'){
+    if(!Array.isArray(skillsCat.data)) skillsCat.data = [];
+    if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
+    for(let i=0;i<skillsCat.data.length;i++){
+      const id = skillsCat.ids[i];
+      if(id && numFromSkillId(id) != null) continue; // already a proper numbered id
+      skillsCat.ids[i] = genSkillId(panel);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// ---- 7c (was 3.7) — duplicate-cleanup repair ----
+// ---------- 3.7 — duplicate-cleanup repair ----------
+// One-time repair for saves affected by a past bug where a skill could get added to Skills &
+// Abilities while still sitting at 90% or below in Learning (guardSkillGraduation now prevents
+// this going forward — see its comment above). Removes any Skills & Abilities entry that still
+// has a matching not-yet-passed-90% Learning entry, so a skill in progress no longer also shows
+// up as already mastered. Uses the same loose-label matching as the guard itself.
+function repairDuplicateSkills(panel){
+  if(!panel || !panel.categories) return false;
+  const learningKey = findExistingKey(panel.categories, 'Learning');
+  const learningCat = learningKey ? panel.categories[learningKey] : null;
+  if(!learningCat || learningCat.type !== 'kv') return false;
+  const inProgress = Object.entries(learningCat.data)
+    .filter(([,v]) => { const n = parseInt(String(v).trim(), 10); return !isNaN(n) && n <= 90; })
+    .map(([k]) => normalizeSkillIdentity(k))
+    .filter(Boolean);
+  if(!inProgress.length) return false;
+  let changed = false;
+  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
+  const skillsCat = skillsKey ? panel.categories[skillsKey] : null;
+  if(!skillsCat || skillsCat.type !== 'list') return false;
+  if(!Array.isArray(skillsCat.ids)) skillsCat.ids = [];
+  const keptData = [], keptIds = [];
+  skillsCat.data.forEach((it, i)=>{
+    // Identity-preserving comparison (see normalizeSkillIdentity above) — an owned, mastered
+    // "Ice Spike" must never be deleted just because an unrelated, still-in-progress
+    // "Ice Spike (Fusion)" happens to share a base name in Learning.
+    const norm = normalizeSkillIdentity(it);
+    const stillLearning = inProgress.some(k => norm===k);
+    if(stillLearning){ changed = true; return; }
+    keptData.push(it);
+    keptIds.push(skillsCat.ids[i]);
+  });
+  if(changed){ skillsCat.data = keptData; skillsCat.ids = keptIds; }
+  return changed;
+}
+
+
+
+
+
+
+// ============ GROUP 7 — IMPORT: importing a file/story into or as a world ============
+// No new functions here — this documents an existing guarantee rather than adding new
+// code. When a story/file is imported into an existing world, OR a file is imported to
+// CREATE a new world (its text feeding seedSkillsFromLore the same way hand-typed lore
+// does — see Group 2), the Skills & Abilities / Learning data that results is brought
+// into line with the rules THIS codebase defines, not whatever structure or logic the
+// source it was imported from may have used.
+//
+// This is enforced by the Group 7 repair/migration functions above, run on load, plus
+// one sibling that lives down in the Learning section (5.1, repairDuplicateLearningKeys)
+// because it operates on Learning's data shape specifically:
+//   - migrateSkillCategoryNames  (7a) — folds an old-style percentage-based Skills &
+//     Abilities category, or a free-form "Jutsu & Techniques"-style list, into the
+//     current fixed Skills & Abilities (list) / Learning (kv) split.
+//   - migrateLegacySkillIds      (7b) — gives every entry a proper numbered id under
+//     THIS scheme (genSkillId/numFromSkillId), regardless of what id scheme (or none)
+//     the imported data arrived with.
+//   - repairDuplicateSkills      (7c) — removes an entry that's listed as mastered in
+//     Skills & Abilities while an unfinished duplicate of it also still sits in Learning,
+//     a state this codebase's own guards (Group 5) never allow to be created going
+//     forward, but an import could still bring in from elsewhere.
+//   - repairDuplicateLearningKeys (Section 5.1) — merges Learning entries that are the
+//     same skill under two slightly different names into one, keeping the higher
+//     percentage — another state an import could introduce that this codebase's own
+//     merge logic wouldn't create on its own.
+// Together, these mean an imported world's Skills & Abilities / Learning sheet ends up
+// obeying this file's rules (the numbering scheme, the list/kv split, the 90% graduation
+// threshold, one-entry-per-skill) rather than carrying over whatever the source used.
+
+
+
+
+// ============ GROUP 8 — Innate Power / Affinity restriction (was 3.12) ============
+// ---------- 3.12 — Innate Power / Affinity: world-creation only, never chat-created ----------
+// Hard code-level guard: "(Innate Power)" and "(Affinity)" are reserved tags handed out exactly
+// once, at world creation, by seedSkillsFromLore above, from the world's own setup text — the
+// live story AI never gets to hand out either one mid-play, no matter what the story narrates
+// (a mid-story "awakening" still logs as a normal, untagged Skills & Abilities entry instead).
+// Strips any proposed Skills & Abilities entry carrying either reserved tag from every normal
+// per-turn/resync/memory-sync update. seedSkillsFromLore itself calls mergePanelUpdate directly
+// and never passes through this guard (or any of the others in this pipeline), so world-creation
+// time is the only path that can ever actually add one of these.
+// Bug fix: was strictly end-anchored (`...\)\s*$`), so a malformed tag with any stray trailing
+// character — "Shadow Manipulation (Innate Power)." with just a trailing period — slipped past
+// undetected, with no backstop equivalent to isFusedSkillKey's. Now tolerates trailing
+// punctuation after the closing paren, same fix as isFusedSkillKey above.
+const RESERVED_SKILL_TAG_RE = /\(\s*(innate\s*power|affinity)\s*\)[\s.,!?;:]*$/i;
+function guardInnateAffinityChatRestriction(data){
+  if(!data || !data.categories) return data;
+  for(const [catName, catUpdate] of Object.entries(data.categories)){
+    if(!catUpdate || !Array.isArray(catUpdate.list_add) || !/^skills?(\s|&|$)/i.test(String(catName).trim())) continue;
+    catUpdate.list_add = catUpdate.list_add.filter(it=>{
+      if(RESERVED_SKILL_TAG_RE.test(String(it||'').trim())){
+        console.warn(`[innate/affinity guard] blocked "${it}" — Innate Power and Affinity entries can only be set at world creation, never by the story AI mid-chat`);
+        return false;
+      }
+      return true;
+    });
+    if(catUpdate.list_add.length === 0) delete catUpdate.list_add;
+    if(Object.keys(catUpdate).length === 0) delete data.categories[catName];
+  }
+  return data;
+}
+
+
+
+
+
+// ################################################################################
+// SECTION 4 — SKILLS & ABILITIES — CORE LIST & OPERATIONS
+// The actual per-world Skills & Abilities / Learning list, and the two things a player
+// does directly to entries on it: deleting one, and fusing two into a new one. Everything
+// that guards, migrates, or seeds this list lives in Section 3 above instead.
+// ################################################################################
+
+// ============ GROUP 1 — The Skills & Abilities / Learning list itself ============
+// No new logic here — this documents the actual data these two categories live in, since
+// every other group in Section 3 and here in Section 4 reads from or writes to it.
+//
+// Each WORLD has its own separate panel (see getPanel(world.id) throughout this file), and
+// each panel carries its own independent "Skills & Abilities" (type: 'list') and "Learning"
+// (type: 'kv') categories — nothing is shared or global across worlds. Two different worlds
+// can have a same-named skill sitting at completely different states (mastered in one,
+// still at 40% in another, or not existing at all in a third) because they're backed by
+// entirely separate data.
+//
+// This list keeps updating itself over the course of play — it isn't set once and left
+// alone. Every confirmed turn runs through mergePanelUpdate (script_chatroom.js) with
+// whatever the background model proposes for these categories, filtered through the guards
+// documented in Section 3 (item-vs-power routing, the graduation backstop, the anti-cheat
+// guard, fusion's own routing, the innate/affinity restriction) before anything is actually
+// written. So the shape people interact with is: one list + one kv table, per world,
+// continuously merged into turn after turn, with Section 3's guards acting as the gate on
+// what's allowed to land in it.
+
+
+// ============ GROUP 2 — Per-entry delete (was 3.4) ============
+// ---------- 3.4 — per-entry delete for Skills & Abilities (the ✕ on a chip) ----------
+// Removes exactly one entry, matched by its own permanent hidden id (never by position or
+// text) — same targeting approach as every other id-based lookup in this file, and mirrors
+// deleteInventoryItemById in script_inventory_equip.js. Learning entries are untouched by
+// this (they haven't graduated yet, so there's nothing permanent there to delete); this only
+// ever removes from the permanent Skills & Abilities list itself.
+// Caller (the panelContent click handler in script_letter_of_records.js) is responsible for
+// calling savePanel and repainting afterward — this function only mutates the in-memory panel.
+function deleteSkillEntryById(panel, id){
+  if(!panel || !panel.categories || !id) return false;
+  const skillsKey = findExistingKey(panel.categories, 'Skills & Abilities');
+  const skillsCat = skillsKey ? panel.categories[skillsKey] : null;
+  if(!skillsCat || skillsCat.type !== 'list' || !Array.isArray(skillsCat.ids)) return false;
+  const idx = skillsCat.ids.indexOf(id);
+  if(idx === -1) return false;
+  // Bug fix: ids and data are two parallel arrays kept in sync by convention only — nothing
+  // enforced that. If they were ever to drift out of sync (a partial migration, an earlier bug,
+  // a hand-edited save), blindly splicing data at the same idx silently deleted the WRONG entry
+  // instead of failing loudly. Refuse rather than guess.
+  if(!Array.isArray(skillsCat.data) || idx >= skillsCat.data.length){
+    console.warn(`[skill delete] ids/data out of sync for Skills & Abilities (id index ${idx}, data length ${skillsCat.data ? skillsCat.data.length : 'n/a'}) — refusing to delete to avoid removing the wrong entry`);
+    return false;
+  }
+  skillsCat.ids.splice(idx, 1);
+  skillsCat.data.splice(idx, 1);
+  return true;
+}
+
+
+
+
+// ============ GROUP 3 — Fusion (was 3.11) ============
 // Fusion never consumes its sources — fusing two Skills & Abilities entries (or one Innate
 // Power/Affinity entry with a regular skill) leaves both fully intact and just produces a
 // brand-new entry alongside them. That new entry always starts life in "Learning", never
 // straight in "Skills & Abilities", and — per guardSkillProgress's isFusedSkillKey check in
-// Section 4.2 below — climbs at a flat +5% per confirmed study session instead of the normal
+// Section 5.2 below — climbs at a flat +5% per confirmed study session instead of the normal
 // +10% a fresh Learning entry gets, for the rest of its training. It's tagged " (Fusion)" (an
 // exact suffix, same convention as "(Innate Power)"/"(Affinity)") so that reduced rate is
 // recognizable from the name alone, with no separate flag needed anywhere on the sheet, and it
@@ -722,7 +891,7 @@ function entryGroundedInLore(label, loreText, contextRe){
 // exact name), at least two of the character's own already-owned Skills & Abilities entries.
 // Anything short of that — a vague "let's see what these two powers could do together", or
 // naming only one entry, or naming two entries with no fuse/combine word at all — never creates
-// a "(Fusion)" entry; guardSkillProgress's own gate (Section 4.2) independently blocks a
+// a "(Fusion)" entry; guardSkillProgress's own gate (Section 5.2) independently blocks a
 // brand-new fused entry from being created without this being armed, so this function's real
 // job is everything else: recognizing a genuine fusion attempt, redirecting a misrouted attempt
 // to drop a fused result straight into "Skills & Abilities" back where it belongs, protecting
@@ -744,7 +913,7 @@ function isFusedSkillKey(k){
   return /\(\s*fusion\s*\)[\s.,!?;:]*$/i.test(String(k||'').trim());
 }
 // Full, exact-name match (parenthetical tags stripped via normalizeSkillLabel) rather than the
-// looser word-set matching the claim-checker in Section 5 uses — fusion is a rarer, more
+// looser word-set matching the claim-checker in Section 6 uses — fusion is a rarer, more
 // consequential action, so it asks for the skill's real full name to actually appear in the
 // player's own text, not just a handful of overlapping words.
 function skillFullNameInText(label, text){
@@ -864,49 +1033,19 @@ function guardSkillFusion(data, panel, playerText, isResync){
 }
 
 
-// ---------- 3.12 — Innate Power / Affinity: world-creation only, never chat-created ----------
-// Hard code-level guard: "(Innate Power)" and "(Affinity)" are reserved tags handed out exactly
-// once, at world creation, by seedSkillsFromLore above, from the world's own setup text — the
-// live story AI never gets to hand out either one mid-play, no matter what the story narrates
-// (a mid-story "awakening" still logs as a normal, untagged Skills & Abilities entry instead).
-// Strips any proposed Skills & Abilities entry carrying either reserved tag from every normal
-// per-turn/resync/memory-sync update. seedSkillsFromLore itself calls mergePanelUpdate directly
-// and never passes through this guard (or any of the others in this pipeline), so world-creation
-// time is the only path that can ever actually add one of these.
-// Bug fix: was strictly end-anchored (`...\)\s*$`), so a malformed tag with any stray trailing
-// character — "Shadow Manipulation (Innate Power)." with just a trailing period — slipped past
-// undetected, with no backstop equivalent to isFusedSkillKey's. Now tolerates trailing
-// punctuation after the closing paren, same fix as isFusedSkillKey above.
-const RESERVED_SKILL_TAG_RE = /\(\s*(innate\s*power|affinity)\s*\)[\s.,!?;:]*$/i;
-function guardInnateAffinityChatRestriction(data){
-  if(!data || !data.categories) return data;
-  for(const [catName, catUpdate] of Object.entries(data.categories)){
-    if(!catUpdate || !Array.isArray(catUpdate.list_add) || !/^skills?(\s|&|$)/i.test(String(catName).trim())) continue;
-    catUpdate.list_add = catUpdate.list_add.filter(it=>{
-      if(RESERVED_SKILL_TAG_RE.test(String(it||'').trim())){
-        console.warn(`[innate/affinity guard] blocked "${it}" — Innate Power and Affinity entries can only be set at world creation, never by the story AI mid-chat`);
-        return false;
-      }
-      return true;
-    });
-    if(catUpdate.list_add.length === 0) delete catUpdate.list_add;
-    if(Object.keys(catUpdate).length === 0) delete data.categories[catName];
-  }
-  return data;
-}
 
 
-// ################################################################################
-// SECTION 4 — LEARNING
+
+// SECTION 5 — LEARNING
 // In-progress percentage tracking for skills not yet mastered. Duplicate-key cleanup,
 // the study/practice trigger patterns, and the percentage-progress guard (a confirmed
 // study phrase naming the skill = a flat +10%, capped at 100 and never trusted from the
 // AI's own guessed increment). A skill graduates OUT of here via promoteMasteredSkills
-// in the Skills & Abilities section (6) above once it passes 90%.
+// in the Skills & Abilities sections (3/4) above once it passes 90%.
 // ################################################################################
 
 
-// ---------- 4.1 — one-time repair for duplicate Learning keys ----------
+// ---------- 5.1 — one-time repair for duplicate Learning keys ----------
 // Repair for saves affected by a past bug where the AI could name the same Learning
 // entry slightly differently between turns ("Basic Chakra-Conduction Theory" vs
 // "Basic-Conduction Theory") and end up with two separate bars for what's really one skill —
@@ -950,7 +1089,7 @@ function repairDuplicateLearningKeys(panel){
 }
 
 
-// ---------- 4.2 — percentage-progress guard ----------
+// ---------- 5.2 — percentage-progress guard ----------
 // Hard code-level guard: a skill/ability percentage can only go UP (or be created)
 // if the player's own last message actually shows them studying/practicing/learning it. Same
 // reasoning as the currency guard above — without this, the background model tends to nudge
@@ -1083,78 +1222,148 @@ function guardSkillProgress(data, panel, playerText, isResync, groundingText){
   return data;
 }
 
+
+
 // ################################################################################
-// SECTION 5 — PRE-SEND CLAIM CHECK: ABILITY / SKILL
-// The ability/skill half of the pre-send claim-check pipeline that runs before a
-// message is sent to the story: checkAbilityClaim (Layer 1, pure regex — no AI call)
-// and checkAbilityClaimFromAI (Layer 2, the code-side checker for the AI read step's
-// extracted claims), plus the claim-phrase helpers used only by these two
-// (CLAIM_VERB_SRC, CLAIM_SKIP_BEFORE_SRC, CLAIM_STRIP_WORDS, claimPhraseWords,
-// sameWordRoot, claimWordKnown, abilityWordsMatch). Moved here from
-// script_letter_of_records.js since they exist only to check Skills & Abilities
-// claims, same reasoning as everything else in this file.
-//
-// The rest of the pipeline — checkClaimAgainstRecords (the orchestrator), Layer 1's
-// checkCurrencyClaim/checkInventoryClaim, Layer 2's readClaimsFromInput, and the
-// checkInventoryClaimFromAI/checkCurrencyClaimFromAI checkers — stays in
-// script_letter_of_records.js, and calls straight into the two functions below the
-// same way it always has (global scope, so load order between the files doesn't
-// matter).
+// SECTION 6 — PRE-SEND CLAIM CHECK: ABILITY / SKILL — fully manual, regex-only, no AI.
+// GROUP 1 — read the whole input (the player's own message only, never narrator/story text)
+// GROUP 2 — verb list, all forms (9 core verbs — action-flavor verbs like "struck",
+//           "fired", "swung" are deliberately left out since the real name almost
+//           always rides in on "using" right next to them anyway, e.g. "I struck
+//           him using my Art Release Spear" — "using" is what gets checked)
+// GROUP 3 — fusion verb list, all forms — only 5 base verbs: merge, unite, combine,
+//           fuse, blend. Folded into the same verbRe as Group 2, so a fusion verb
+//           ("I merge my Fireball and Ice Lance") runs through the identical
+//           downstream flow (Groups 5-11) as any other claim verb — same sheet
+//           lookup, same Learning block, same helping-verb/negative pass-through.
+//           No separate fusion-specific logic; it rides the existing pipeline.
+// GROUP 4 — verb match or pass: checks the verb against BOTH lists together — Group 2's
+//           core verbs and Group 3's fusion verbs (folded into a single combined regex). A
+//           verb from either list present → proceed to Group 5; no verb from either list
+//           anywhere in userText → skip every group below entirely and let it pass right here.
+// GROUP 5 — once a verb matches (whether from Group 2's core list or Group 3's fusion
+//           list), check whether a skill/ability/Learning-shaped NAME is attached to it
+//           at all — not yet whether that name is actually on the sheet (that's Group 7).
+//           A name attached → proceed to the next step regardless of whether it turns
+//           out to be real. No name attached → let it pass right here, skip every group
+//           below. E.g. "I am using Fire Dragon Jutsu" → name attached, proceed. "I am
+//           using a brush" → no name attached, pass. "I am combining water with oil" →
+//           no name attached, pass. "I am combining Fire Dragon with Water Wave" → name
+//           attached, proceed.
+// GROUP 6 — the sheet's list: Skills & Abilities AND Learning both included, for the
+//           CURRENT world only
+// GROUP 7 — after finding the verb, look for the name in that list: there, pass; not there, don't pass
+// GROUP 8 — category/element prefix is optional
+// GROUP 9 — real name can't be changed; pass if found, block if not
+// GROUP 10 — if the matched entry is still in the Learning category (not fully mastered
+//           yet), block it even though the name matched — not usable until it graduates
+// GROUP 11 — helping verbs (have/has/had, do/does/did/done, will/would/could/should/shall)
+//           and their negatives (haven't, don't, won't, shan't, etc.) are never a live claim —
+//           let all of these pass
+// GROUP 12 — desire/aspiration verbs: wanting, wishing, or hoping to use an ability is not
+//           the same as using it. Covers desire, want, hope, crave, seek, dream, and wish,
+//           each in its five conjugated forms (base, 3rd-person -s, -ing, past, past
+//           participle — "sought" for seek, "dreamt/dreamed" for dream), affirmative or
+//           negated (not/never/don't/doesn't/didn't + the verb). "dream" no longer requires a
+//           trailing "of" — "I dream of using Sharingan" and "I keep dreaming about my Fire
+//           Dragon Technique" both pass here now. Same pass-through treatment
+//           as Group 11, split out as its own group since it's a distinct vocabulary
+//           (aspiration, not ability/helping verbs). E.g. "I wish to use Fire Dragon Jutsu",
+//           "I hope not of using Sharingan", "I want to use Teleportation Power" all pass here.
+// GROUP 13 — preference/selection verbs: preferring or choosing one ability OVER another is
+//           not the same as using either one. Covers prefer, favor, choose, select, like
+//           better, rather (have/has/had, or bare), pick, go for, opt for, prioritize, value,
+//           and appreciate, each in its conjugated forms (base, 3rd-person -s, -ing, past,
+//           past participle — "chose/chosen" for choose, "went/gone" for go), affirmative or
+//           negated (not/never/don't/doesn't/didn't + the verb). "rather" is no longer locked
+//           to "have" alone — since this check scans the whole clause before the matched claim
+//           verb, a bare "rather" now catches it regardless of which verb follows: "I'd rather
+//           use", "she'd rather choose", "he'd rather pick" all pass here now, on top of the
+//           original "I'd rather have used". Same pass-through treatment as
+//           Groups 11/12, split into its own group since it's a distinct vocabulary
+//           (preference/comparison, not aspiration or helping verbs). "desire" stays only in
+//           Group 12, not duplicated here. E.g. "I choose Rinnegan over Sharingan",
+//           "I value Fire Jutsu over Water Dragon Jutsu", "I will not go for Ash Bombing
+//           Technique", "I picked up a sword and pick Fire Dragon Technique over Sharingan"
+//           all pass here.
+// GROUP 14 — stopping/discontinuation verbs: stopping, quitting, or giving up on an ability is
+//           not a live claim of using it right now. Covers stop, quit, cease, abandon, give up
+//           (on), drop, discontinue, and halt, each in its conjugated forms (base, 3rd-person
+//           -s, -ing, past, past participle — "gave up"/"given up" for give up), affirmative
+//           or negated (not/never/don't/doesn't/didn't + the verb). Same pass-through
+//           treatment as Groups 11/12/13, split into its own group since it's a distinct
+//           vocabulary (discontinuation, not aspiration/preference/helping verbs). E.g. "I
+//           stop using Fire Dragon Technique", "I quit training in Sharingan", "I gave up on
+//           Rinnegan" all pass here.
 // ################################################################################
 
-// ---------- 5.1 — claim-phrase vocabulary & tokenizing helpers ----------
-// Deterministic (non-AI) check: ability/item/power "claim not on the sheet"
-// Earlier version of this check asked a lite background model "is this claim on the sheet?"
-// — reliable enough, but it's still a network call and a token spend on every single message
-// sent. This replaces it with pure regex/string matching, same philosophy as
-// checkCurrencyClaim/checkInventoryClaim above: compare the player's own words against the
-// panel's real tracked data directly, no model in the loop at all.
-//
-// Deliberately conservative — same rule the rest of this file follows: when regex can't be
-// sure, it stays silent rather than risk blocking a legitimate message. Concretely that means
-// this only flags a claim when BOTH are true:
-//   1. The player used a clear "I'm doing this right now" action verb (use, cast, invoke,
-//      wield, summon, equip, etc.) immediately followed by a Title-Cased phrase — the way a
-//      named jutsu/spell/item/power actually gets typed in play ("I use my Chidori", "I cast
-//      Fireball Jutsu"). Lowercase, generic phrasing ("I use my hands", "I use my sword arm")
-//      never matches the capture pattern at all, so it's never at risk of a false block.
-//   2. The claimed phrase's words don't line up with any SINGLE entry already on the sheet, in
-//      that entry's own word order — either the whole name, or a contiguous chunk chopped off
-//      its front or back (real shorthand: "Fireball" for "The Great Fireball"). A word missing
-//      from the MIDDLE of an entry's name (e.g. claiming "Fire Dragon Jutsu" when the sheet
-//      only has "Fire Twin Dragon Jutsu") does not count as shorthand and is flagged, and words
-//      borrowed from two different entries never combine into a false match.
-// Currency and inventory-quantity math are still not this function's job — see
-// checkCurrencyClaim / checkInventoryClaim above, which already cover those with their own
-// stricter arithmetic.
-const CLAIM_VERB_SRC = 'use[sd]?|using|cast[s]?|casting|activat(?:e[sd]?|ing)|unleash(?:es|ed)?|unleashing|invok(?:e[sd]?|ing)|wield[s]?|wielded|wielding|channel(?:s|ed|ling|ing)?|summon[s]?|summoned|summoning|perform[s]?|performed|performing|execut(?:e[sd]?|ing)|trigger(?:s|ed|ing)?|conjur(?:e[sd]?|ing)|equip[s]?|equipped|equipping|releas(?:e[sd]?|ing)|ignit(?:e[sd]?|ing)|detonat(?:e[sd]?|ing)|hurl(?:s|ed|ing)?|throw(?:s|ing)?|threw|brandish(?:es|ed|ing)?|materializ(?:e[sd]?|ing)|manifest(?:s|ed|ing)?|flare[sd]?|flaring|fir(?:e[sd]?|ing)|shoot[s]?|shooting|shot|draw[s]?|drawing|drew|swing[s]?|swinging|swung|strik(?:e[sd]?|ing)|struck|slash(?:es|ed)?|slashing|stab(?:s|bed|bing)?|launch(?:es|ed)?|launching|deploy(?:s|ed)?|deploying|access(?:es|ed)?|accessing|unlock(?:s|ed)?|unlocking';
-// A short window of text immediately BEFORE a matched verb that means it isn't actually a
-// present-tense claim at all: negation ("I don't use..."), future/conditional ("I will
-// use...", "I might use..."), or an unconfirmed attempt ("I try to use..."). Any of these
-// sitting right before the verb means this match gets skipped — same "when unsure, stay
-// silent" rule the rest of this file follows. Without this, "I will NOT use my Rasengan"
-// would get blocked for the exact opposite reason it should.
-// The trailing alternative here — \b[a-z]+'(?:ll|d)\b — is a generic catch for contracted
-// future/conditional tense ("I'll", "you'll", "we'd", "they'll", etc.). Without it, "I'll use
-// my Rasengan" slipped through as a present-tense claim (only the spelled-out word "will" was
-// covered, never the contraction), so a player just announcing future intent could get
-// incorrectly flagged as claiming an ability right now.
-const CLAIM_SKIP_BEFORE_SRC = "\\b(?:not|never|no|without|won'?t|wont|can'?t|cant|cannot|couldn'?t|wouldn'?t|shouldn'?t|didn'?t|doesn'?t|don'?t|will|would|could|might|may|should|try|tries|trying|tried|attempt|attempts|attempting|attempted|plan|plans|planning|planned|want|wants|wanting|wanted|about\\s+to|going\\s+to|gonna|if|imagine|imagining|consider|considering|wish|wishing|hope|hoping|pretend|pretending|think|thinks|thinking|thought)\\b|\\b[a-z]+'(?:ll|d)\\b";
-// Words stripped out of a claimed phrase before checking it against the sheet — generic
-// descriptors/pronouns/possessives/connectors that would otherwise make an unrelated phrase
-// look "unmatched" (or, worse, look like a real name when it's really just filler — e.g. a
-// capitalized sentence-leading "My" falling into the captured phrase alongside the real name).
-//
-// The ability/technique-category words below are deliberately genre-spanning rather than tied
-// to any one fandom's vocabulary — martial-arts/anime terms (jutsu, technique, move, style,
-// combo), fantasy magic terms (spell, enchantment, incantation, hex, curse, blessing, ritual),
-// sci-fi/cyberpunk terms (program, protocol, routine, module, upgrade, hack, exploit), and
-// generic RPG/superhero terms (skill, ability, power, perk, feat, trait, talent, buff, gift,
-// mutation) all describe the SLOT/CATEGORY an ability sits in, not the ability's actual name —
-// e.g. stripping "jutsu" from "Fireball Jutsu" or "spell" from "Ice Spell" still leaves the
-// real name intact to check. Concrete item/weapon nouns (sword, bow, blade, wand, gun, device,
-// artifact, relic, and the like) are deliberately NOT in this list, since for many sheets that
-// noun IS the actual, specific inventory entry — stripping it would blind the check entirely.
+// GROUP 2
+const CLAIM_VERB_SRC = 'use[sd]?|using|cast[s]?|casting|activat(?:e[sd]?|ing)|channel(?:s|ed|ling|ing)?|summon[s]?|summoned|summoning|perform[s]?|performed|performing|releas(?:e[sd]?|ing)|launch(?:es|ed)?|launching|unlock(?:s|ed)?|unlocking';
+// GROUP 3 — fusion verb list, all forms. Only these 5 base verbs, nothing else:
+// merge, unite, combine, fuse, blend. Combined into the same verbRe as Group 2's
+// CLAIM_VERB_SRC (that combined match/pass check is Group 4 — see prechecker below), so a
+// fusion verb is just another trigger into the identical Group 5-11 pipeline — no separate
+// fusion codepath.
+const CLAIM_FUSION_VERB_SRC = 'merg(?:e[sd]?|ing)|unit(?:e[sd]?|ing)|combin(?:e[sd]?|ing)|fus(?:e[sd]?|ing)|blend(?:s|ed|ing)?';
+// GROUP 11 — the skip list: anything here sitting right before a verb means "not a
+// live claim, let it pass". Line 1 is negation/hypothetical/attempt (desire/aspiration verbs
+// — want, wish, hope, etc. — moved out to their own Group 12 below); line 2 is
+// every helping/auxiliary verb, affirmative AND negative — have/has/had, do/does/did/done,
+// will/would/could/should/shall — plus their negatives (haven't, hasn't, hadn't, don't,
+// doesn't, didn't, won't, wouldn't, couldn't, shouldn't, shan't) and contractions (I'll, I'd).
+const CLAIM_SKIP_BEFORE_SRC = "\\b(?:not|never|no|without|try|tries|trying|tried|attempt|attempts|attempting|attempted|plan|plans|planning|planned|about\\s+to|going\\s+to|gonna|if|imagine|imagining|consider|considering|pretend|pretending|think|thinks|thinking|thought)\\b" +
+  "|\\b(?:will|would|could|might|may|should|shall|have|has|had|do|does|did|done)\\b" +
+  "|\\b(?:won'?t|wont|can'?t|cant|cannot|couldn'?t|wouldn'?t|shouldn'?t|shan'?t|shant|didn'?t|doesn'?t|don'?t|haven'?t|hasn'?t|hadn'?t)\\b" +
+  "|\\b[a-z]+'(?:ll|d|ve)\\b";
+// GROUP 12 — desire/aspiration verb list, all forms: desire, want, hope, crave, seek,
+// dream, wish. Each covered across its five conjugated forms (base, 3rd-person -s,
+// -ing, past, past participle — "sought" is seek's irregular past/past-participle;
+// "dreamt"/"dreamed" both accepted for dream). "dream" no longer requires a trailing "of" —
+// this function only ever runs on the player's own message (see Group 1), never
+// narrator/story text, so there's no literal in-story dream sequence to guard against; a bare
+// "I dream about using Sharingan" now passes here just like "I dream of using Sharingan" did.
+const CLAIM_DESIRE_VERB_SRC = 'desir(?:e[sd]?|ing)|want(?:s|ed|ing)?|hop(?:e[sd]?|ing)|crav(?:e[sd]?|ing)|seek(?:s|ing)?|sought|dream(?:s|ing|ed|t)?|wish(?:e[sd]|ing)?';
+// GROUP 12 (cont.) — negated forms of the same verbs (not/never/don't/doesn't/didn't + verb).
+// Technically redundant with Group 11's general negation words above (a bare "don't" or
+// "didn't" anywhere in the window already triggers a skip on its own), but spelled out
+// explicitly here so this group's own vocabulary list is complete and self-contained.
+const CLAIM_DESIRE_SKIP_SRC = `\\b(?:${CLAIM_DESIRE_VERB_SRC})\\b|\\b(?:not|never|don'?t|doesn'?t|didn'?t)\\s+(?:${CLAIM_DESIRE_VERB_SRC})\\b`;
+// GROUP 13 — preference/selection verb list, all forms: prefer, favor(ur), choose, select,
+// like better, rather (have/has/had, or bare — see note below), pick, go for, opt for,
+// prioritize, value, appreciate. Each covered across its conjugated forms (base, 3rd-person
+// -s, -ing, past, past participle — "chose"/"chosen" for choose's irregular
+// past/past-participle, "went"/"gone" for go). "like better" and "rather" are checked as
+// adjacent-ish phrases (a small word gap tolerated for "like X better") rather than single
+// tokens, since they're multi-word expressions. NOTE on "rather": this whole check (see
+// prechecker below) scans the ENTIRE clause before the matched claim verb, not just the word
+// directly touching it, so a bare "rather" — with no "have/has/had" needed — is already enough
+// to catch it regardless of which verb follows: "I'd rather use Fire Dragon Technique", "she'd
+// rather choose Fire Dragon Technique", "he'd rather pick Rinnegan", and the original "I'd
+// rather have used Fire Dragon Technique" all match now, not just the old "have"-only form.
+// A standalone "opt for" (no "rather" needed) is also added as its own preference verb.
+// "desire" stays exclusively in Group 12 (not duplicated here) even though it's also
+// preference-flavored.
+const CLAIM_PREFERENCE_VERB_SRC = 'prefer(?:s|ring|red)?|favou?r(?:s|ing|ed)?|choos(?:e[s]?|ing)|chose|chosen|select(?:s|ing|ed)?|lik(?:e[sd]?|ing)(?:\\s+\\S+){0,3}\\s+better|rather(?:\\s+hav(?:e|ing)?|\\s+has|\\s+had)?|pick(?:s|ing|ed)?|(?:go(?:es|ing)?|went|gone)\\s+for|opt(?:s|ing|ed)?\\s+for|priorit(?:ize|ise)(?:s|d|ing)?|valu(?:e[sd]?|ing)|appreciat(?:e[sd]?|ing)';
+// GROUP 13 (cont.) — negated forms of the same verbs (not/never/don't/doesn't/didn't + verb).
+// Same redundancy note as Group 12: a bare negation word already triggers a skip via Group
+// 11 on its own, but spelled out here so this group's vocabulary list is self-contained.
+const CLAIM_PREFERENCE_SKIP_SRC = `\\b(?:${CLAIM_PREFERENCE_VERB_SRC})\\b|\\b(?:not|never|don'?t|doesn'?t|didn'?t)\\s+(?:${CLAIM_PREFERENCE_VERB_SRC})\\b`;
+// GROUP 14 — stopping/discontinuation verb list, all forms: stop, quit, cease, abandon, give
+// up (on), drop, discontinue, halt. Each covered across its conjugated forms (base,
+// 3rd-person -s, -ing, past, past participle — "gave up"/"given up" for give up, which also
+// optionally takes a trailing "on"). Stopping, quitting, or giving up on an ability is not a
+// live claim of using it right now, so this gets the same pass-through treatment as Groups
+// 11/12/13, split into its own group since it's a distinct vocabulary (discontinuation, not
+// aspiration/preference/helping verbs).
+const CLAIM_STOP_VERB_SRC = 'stop(?:s|ping|ped)?|quit(?:s|ting)?|ceas(?:e[sd]?|ing)|abandon(?:s|ing|ed)?|giv(?:e[s]?|ing)\\s+up(?:\\s+on)?|gave\\s+up(?:\\s+on)?|given\\s+up(?:\\s+on)?|drop(?:s|ping|ped)?|discontinu(?:e[sd]?|ing)|halt(?:s|ing|ed)?';
+// GROUP 14 (cont.) — negated forms of the same verbs (not/never/don't/doesn't/didn't + verb).
+// Same redundancy note as Groups 12/13: a bare negation word already triggers a skip via
+// Group 11 on its own, but spelled out here so this group's vocabulary list is
+// self-contained.
+const CLAIM_STOP_SKIP_SRC = `\\b(?:${CLAIM_STOP_VERB_SRC})\\b|\\b(?:not|never|don'?t|doesn'?t|didn'?t)\\s+(?:${CLAIM_STOP_VERB_SRC})\\b`;
+// GROUP 5 / GROUP 6 / GROUP 7 — shared word-normalizing utility: used to build the extracted
+// claim phrase's words (Group 5's tail end) as well as each sheet entry's words (Group 6),
+// so the two sides compare on equal footing when Group 7 does the lookup.
 const CLAIM_STRIP_WORDS = new Set([
   'jutsu','technique','techniques','skill','skills','ability','abilities','power','powers',
   'spell','spells','move','moves','attack','attacks','style','styles',
@@ -1170,15 +1379,9 @@ const CLAIM_STRIP_WORDS = new Set([
   'he','she','they','we','it','this','that','these','those','my','his','her','their','its','some','a','an'
 ]);
 function claimPhraseWords(phrase){
-  // Apostrophes are treated as separators, not kept inside tokens — otherwise a possessive
-  // like "Kaito's" tokenizes to a distinct "kaito's" that never matches a sheet entry plainly
-  // spelled "Kaito", producing a false "not on your sheet" flag on an already-known name.
   return phrase.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !CLAIM_STRIP_WORDS.has(w));
 }
-// Same word if identical, or if both are 5+ chars and share a prefix — up to 6 characters,
-// capped by the shorter word's length, so 5-6 letter words compare on a shorter 4-5 char
-// prefix and only 7+ letter words get the full 6-char prefix (duplicate/duplication) — short
-// words stay exact-match-only so "fire" can't loosely match "dragon".
+// GROUP 9
 function sameWordRoot(a, b){
   if(a === b) return true;
   const minLen = Math.min(a.length, b.length);
@@ -1186,15 +1389,11 @@ function sameWordRoot(a, b){
   const prefixLen = Math.min(6, minLen - 1);
   return a.slice(0, prefixLen) === b.slice(0, prefixLen);
 }
-// ---------- 5.2 — sheet word-set matching ----------
-// Builds one ORDERED word list PER SHEET ENTRY (each list item, each kv key) instead of one
-// flat bag over the whole sheet. Order is kept (not turned into a Set) because the match below
-// needs to check where in an entry's own name the claimed words fall — see phraseMatchesEntry.
-// SCOPED to Skills & Abilities and Learning only — this is an ability/skill claim checker, not
-// a general "does this word exist anywhere on the sheet" check. Inventory, Relationships,
-// Milestones, Finances, etc. never feed a claim check: an NPC's name, an item, or a milestone
-// title has no business validating "I use X". Each entry is tagged with `where` ('skills' or
-// 'learning') so callers can tell a still-in-training match apart from a genuinely usable one.
+
+// GROUP 6 — this panel is always the CURRENT world's panel (passed in by the caller, which
+// looks it up via getPanel(world.id)) — never another world's sheet. Pulls from BOTH the
+// Skills & Abilities category (fully mastered, where:'skills') and the Learning category
+// (still in progress, where:'learning') — see GROUP 10 below for why 'learning' still matters.
 function panelEntryWordSets(panel){
   const sets = [];
   if(!panel || !panel.categories) return sets;
@@ -1216,20 +1415,12 @@ function panelEntryWordSets(panel){
   }
   return sets;
 }
-// True if claimWords line up, in order (typo/plural tolerant via sameWordRoot), against
-// chunk — same length, position by position.
+// GROUP 8
 function sequenceMatches(claimWords, chunk){
   if(claimWords.length !== chunk.length) return false;
   return claimWords.every((w,i) => w === chunk[i] || sameWordRoot(w, chunk[i]));
 }
-// A claim matches one sheet entry only if its words line up with that entry's OWN word order —
-// either the whole name, or a contiguous chunk chopped off the front or back of it (real
-// shorthand: "Chidori" for "Chidori: The Thousand Birds", "Fireball" for "The Great Fireball").
-// Deliberately NOT a scattered/unordered match anymore: dropping a word out of the MIDDLE of a
-// name is not shorthand, it's a different name — e.g. a sheet with "Fire Twin Dragon Jutsu"
-// must NOT validate a claim of "Fire Dragon Jutsu" just because "fire" and "dragon" both show
-// up in that entry; the missing "Twin" sits in the middle, not at either end, so neither the
-// prefix chunk ("fire twin") nor the suffix chunk ("twin dragon") lines up with the claim.
+// GROUP 8
 function phraseMatchesEntry(claimWords, entryWords){
   if(!claimWords.length || claimWords.length > entryWords.length) return false;
   if(claimWords.length === entryWords.length) return sequenceMatches(claimWords, entryWords);
@@ -1237,136 +1428,101 @@ function phraseMatchesEntry(claimWords, entryWords){
   const suffix = entryWords.slice(entryWords.length - claimWords.length);
   return sequenceMatches(claimWords, prefix) || sequenceMatches(claimWords, suffix);
 }
-// Every significant word typed must be traceable to something already on the sheet (with
-// typo/plural tolerance via sameWordRoot) — AND all of those words must come from the SAME
-// sheet entry, in that entry's own order, not stitched together from different entries or from
-// scattered positions within one entry. See phraseMatchesEntry for exactly what "matches"
-// means. Checking against one flat, unordered bag of every word on the whole sheet used to let
-// a made-up ability pass just because each of its words happened to appear SOMEWHERE on the
-// sheet (possibly in a completely different entry, or in the wrong position of the right one) —
-// e.g. a real "Mouth Fire Ball Jutsu" skill and an unrelated entry containing "dragon" elsewhere
-// on the sheet were enough to wrongly pass a typed "Fire Dragon Jutsu" that isn't actually
-// anything the character has.
-// No length-based forgiveness for an unmatched word — that used to let a phrase of 4+ words
-// get away with one unrecognized word no matter what it was, which meant a genuinely
-// swapped-in word (e.g. "Dragon" in place of the sheet's actual "Breathing") was silently
-// treated the same as a word the player simply left out. Dropping a word from the claim still
-// passes fine on its own here, since a dropped word just isn't in `words` to begin with — it's
-// only an unrecognized word that's actually present that now always fails the check, however
-// long the phrase is.
-// Returns the matching entry object ({ words, where }) so callers can tell a Learning-only
-// match apart from a genuinely usable Skills & Abilities one — or null if nothing matches.
+// GROUP 7 / GROUP 9
 function abilityWordsMatch(words, entryWordLists){
   if(!words.length) return null;
   return entryWordLists.find(entry => phraseMatchesEntry(words, entry.words)) || null;
 }
-// ---------- 5.3 — Layer 1: deterministic regex claim check ----------
-function checkAbilityClaim(userText, panel){
+
+function prechecker(userText, panel){
   if(!panel || !panel.categories) return null;
+  // GROUP 6
   const entryWordSets = panelEntryWordSets(panel);
-  if(!entryWordSets.length) return null; // nothing tracked yet — nothing to check against
-  // Verb matching is case-insensitive on its own pass — a sentence-leading "Use Rasengan" or a
-  // shouted "I USE RASENGAN" must still be caught, and plain case-sensitive matching missed
-  // both entirely. The phrase-capture step below stays case-SENSITIVE against the ORIGINAL
-  // text though: it needs real capitalization to tell a named ability apart from an ordinary
-  // lowercase word, which is what keeps this whole check conservative.
-  const verbRe = new RegExp(`\\b(?:${CLAIM_VERB_SRC})\\b`, 'gi');
+  if(!entryWordSets.length) return null;
+
+  // GROUP 2 / GROUP 3 — fusion verbs feed the same verbRe as the core claim verbs, so a
+  // fusion verb ("I merge my Fireball and Ice Lance") runs through the identical
+  // downstream pipeline below (Groups 5-11) as any other claim verb — no separate fusion branch.
+  // GROUP 4 — verb match or pass: if the combined verb regex matches (Group 2's core list or
+  // Group 3's fusion list), the loop below proceeds to the next step (Group 5's name-attached
+  // check) for that match; if it doesn't match anywhere in userText, verbRe.exec returns null,
+  // the while loop never runs, and the whole check is skipped entirely — prechecker just
+  // returns null.
+  const verbRe = new RegExp(`\\b(?:${CLAIM_VERB_SRC}|${CLAIM_FUSION_VERB_SRC})\\b`, 'gi');
+  // GROUP 11
   const skipRe = new RegExp(CLAIM_SKIP_BEFORE_SRC, 'i');
-  // Phrase: optional determiner, then up to 5 lowercase filler/adjective words (non-greedy —
-  // so "I unleash my ultimate forbidden ancient ruinous Rasengan" still finds "Rasengan"
-  // instead of failing to match at all because of the words in between), then 1-5 Title-Case
-  // words. The separator class (whitespace or light punctuation) between tokens tolerates a
-  // verb followed directly by punctuation — "I use, without hesitation, my Excalibur" or
-  // "I use: Excalibur" — which a bare \s+ requirement used to miss entirely.
+  // GROUP 12
+  const desireRe = new RegExp(CLAIM_DESIRE_SKIP_SRC, 'i');
+  // GROUP 13
+  const preferenceRe = new RegExp(CLAIM_PREFERENCE_SKIP_SRC, 'i');
+  // GROUP 14
+  const stopRe = new RegExp(CLAIM_STOP_SKIP_SRC, 'i');
+  // GROUP 5 — the shape a NAME has to have right after the verb to count as "attached" at
+  // all: an optional leading my/a/an/the/some/his/her/their/its, up to 5 throwaway lowercase
+  // words, then 1-5 capitalized words. This is the attached-or-not test itself, not the
+  // sheet lookup (that's Group 7) — a capitalized phrase can match here and still turn out
+  // not to be a real entry, and that's fine, it still counts as "attached" and proceeds.
   const SEP = '[\\s,;:\\u2013\\u2014-]+';
   const phraseRe = new RegExp(`^${SEP}(?:(?:my|a|an|the|some|his|her|their|its)${SEP})?(?:[a-z]+${SEP}){0,5}?((?:[A-Z][a-zA-Z'\u2019-]*\\s*){1,5})`);
+
+  // GROUP 1 — userText is always the player's own message; the story/narrator's own text is
+  // never passed into this function at all
   let vm;
   while((vm = verbRe.exec(userText))){
     const verbEnd = vm.index + vm[0].length;
-    // Look back up to 100 chars, but stop at the start of the current sentence if one is found
-    // sooner — a negation/future word from an earlier sentence shouldn't leak into this one,
-    // and 40 chars was too short to catch a negation/future word sitting further back in a
-    // longer sentence ("I really, honestly, after everything, don't think I'd ever use X").
     const searchStart = Math.max(0, vm.index - 100);
     const priorText = userText.slice(searchStart, vm.index);
     const lastTerm = Math.max(priorText.lastIndexOf('.'), priorText.lastIndexOf('!'), priorText.lastIndexOf('?'), priorText.lastIndexOf('\n'));
     const before = lastTerm !== -1 ? priorText.slice(lastTerm + 1) : priorText;
-    if(skipRe.test(before)) continue; // negated / future / hypothetical / an attempt — not a claim
+    // GROUP 11 — not a live claim (negated, hypothetical, or wrapped in a helping verb), pass
+    if(skipRe.test(before)) continue;
+    // GROUP 12 — not a live claim (desire/aspiration verb — wanting, wishing, hoping, etc.,
+    // affirmative or negated), pass
+    if(desireRe.test(before)) continue;
+    // GROUP 13 — not a live claim (preference/selection verb — preferring, choosing, valuing
+    // one ability over another, etc., affirmative or negated), pass
+    if(preferenceRe.test(before)) continue;
+    // GROUP 14 — not a live claim (stopping/discontinuation verb — stopping, quitting, giving
+    // up on an ability, etc., affirmative or negated), pass
+    if(stopRe.test(before)) continue;
     const afterFull = userText.slice(verbEnd);
     const termIdx = afterFull.search(/[.!?\n]/);
-    if(termIdx !== -1 && afterFull[termIdx] === '?') continue; // a question, not a claim
+    if(termIdx !== -1 && afterFull[termIdx] === '?') continue;
+    // GROUP 5 — does a skill/ability/Learning-shaped NAME attach to this verb at all?
+    // This does NOT check the sheet yet (that's Group 7) — it only asks "is there something
+    // name-shaped here for the verb to be claiming". No match at all → nothing is attached,
+    // so this claim passes right here without touching any group below.
     const pm = phraseRe.exec(afterFull);
     if(!pm) continue;
-    // ---------- ownership-signal gate ----------
-    // Some of the newer verbs (draw, fire, launch, strike, access, unlock, ...) are common
-    // in completely ordinary dialogue, and on their own a capitalized word right after one
-    // is no evidence of an ability/item claim at all — it's just as likely to be an NPC's
-    // name or a place ("I draw closer to Sasuke", "I launch into a story about Kaito").
-    // Only treat this as a claim worth checking against the sheet when the phrasing actually
-    // signals ownership: a possessive anywhere before the name ("my/his/her/their/its"), a
-    // determiner sitting directly at the front with nothing else before it ("I cast A
-    // Fireball spell"), or the classic bare form with nothing at all between the verb and
-    // the name ("I cast Fireball Jutsu"). Everyday sentences that merely mention a
-    // capitalized name after one of these verbs match none of the three and are left alone.
+    // GROUP 5 (cont.) — a capitalized chunk showed up, but confirm it isn't just riding on a
+    // stray preposition/filler ("using it to Cast a spell") or missing a valid lead-in — if
+    // so, treat it the same as no name attached and pass without going further.
     const prefix = pm[0].slice(0, pm[0].length - pm[1].length);
     const prefixWords = prefix.toLowerCase().match(/[a-z]+/g) || [];
     const hasPossessive = /\b(?:my|his|her|their|its)\b/.test(prefix);
     const isBare = prefixWords.length === 0;
     const leadsWithArticle = prefixWords.length > 0 && /^(?:a|an|the|some)$/.test(prefixWords[0]);
-    // A preposition or relational word anywhere in the gap ("at Kaito", "toward Sasuke",
-    // "a map showing Konoha") means the article/adjectives actually belong to a different,
-    // ordinary noun ("a glance", "some sarcasm", "a map") and the capitalized word is really
-    // the object of that preposition — someone's name or a place, not an item being claimed.
-    // "I cast a Fireball spell" has no such word in between; "I shoot a glance at Kaito" does.
     const RISKY_FILLER = /^(?:at|to|toward|towards|about|from|of|on|in|into|onto|upon|near|beside|behind|under|over|with|through|across|along|among|between|during|until|before|after|off|within|per|via|versus|vs|for|showing|featuring|depicting|mentioning|describing|involving|regarding|concerning|named|called)$/;
     const hasRiskyFiller = prefixWords.some(w => RISKY_FILLER.test(w));
     if(hasRiskyFiller || (!hasPossessive && !isBare && !leadsWithArticle)) continue;
     const phrase = pm[1].trim().replace(/\s+/g, ' ');
     const words = claimPhraseWords(phrase);
-    if(!words.length) continue; // nothing specific enough left to check once filler is stripped
+    if(!words.length) continue;
+    // GROUP 5 done — a real name-shaped phrase is attached to the verb (whether or not it
+    // turns out to be a genuine entry is irrelevant here); proceed to Group 6/7 below.
+
+    // GROUP 7 / GROUP 8 / GROUP 9 — look up against the sheet; pass if found, block if not
     const known = abilityWordsMatch(words, entryWordSets);
-    if(!known) return `"${phrase}" isn't on your character sheet.`;
+    if(!known) return `You don't have this type of power.`;
+    // GROUP 10 — matched, but it's still in Learning (not fully mastered yet) — block it too
     if(known.where === 'learning') return `"${phrase}" is still in Learning — not usable yet.`;
   }
   return null;
 }
 
-// ---------- 5.4 — Layer 2: checker for the AI read step's extracted claims ----------
-// Looks for id anywhere among every list/kv entry's hidden ID on the sheet (Skills & Abilities,
-// Learning, and anything else tracked) — a plain existence check, no name matching at all.
-function panelHasEntryId(panel, id){
-  if(!panel || !panel.categories || !id) return false;
-  for(const cat of Object.values(panel.categories)){
-    if(!cat) continue;
-    if(cat.type === 'list' && Array.isArray(cat.ids) && cat.ids.includes(id)) return true;
-    if(cat.type === 'kv' && cat.ids && Object.values(cat.ids).includes(id)) return true;
-  }
-  return false;
-}
-function checkAbilityClaimFromAI(claim, panel){
-  if(!panel || !panel.categories || !claim.name) return null;
-  // If the upstream read-step already resolved this claim to a specific sheet entry's hidden
-  // ID (requires that step to be given the panel's IDs and asked to return one — not yet wired
-  // up as of this file), trust that directly: an exact ID lookup can't confuse "Fire Dragon
-  // Jutsu" with "Fire Twin Dragon Jutsu" the way any name-based matching risks, since the AI
-  // resolving it had the real, full sheet in front of it. No ID supplied falls through to the
-  // same name-matching checkAbilityClaim (Layer 1) uses.
-  if(claim.id){
-    return panelHasEntryId(panel, claim.id) ? null : `"${claim.name}" isn't on your character sheet.`;
-  }
-  const entryWordSets = panelEntryWordSets(panel);
-  if(!entryWordSets.length) return null;
-  const words = claimPhraseWords(claim.name);
-  if(!words.length) return null; // nothing specific enough to check
-  const known = abilityWordsMatch(words, entryWordSets);
-  if(!known) return `"${claim.name}" isn't on your character sheet.`;
-  if(known.where === 'learning') return `"${claim.name}" is still in Learning — not usable yet.`;
-  return null;
-}
-
 
 // ################################################################################
-// SECTION 6 — INFO MODAL ENTRIES: SKILLS & ABILITIES / LEARNING
+// SECTION 7 — INFO MODAL ENTRIES: SKILLS & ABILITIES / LEARNING
 // The two CAT_INFO entries for these sections, moved out of script_letter_of_records.js'
 // CAT_INFO array so this pair's "what is this section?" text sits alongside the rest of
 // its guard/migration/claim-check logic instead of in the generic rendering file.
@@ -1376,8 +1532,16 @@ function checkAbilityClaimFromAI(claim, panel){
 // only where these two entries' text lives.
 // ################################################################################
 const CAT_INFO_SAAL = [
-  { test:/^skills?(\s|&|$)/i, title:'Skills & Abilities', what:'The complete, permanent record of every jutsu, technique, spell, or power the character can actually use right now \u2014 anything the character\u2019s own body or mind can do. This is what the AI checks before letting the character use an ability. A physical object with a magical effect (a magic sword, an enchanted ring, a scroll, a potion) is never listed here, no matter how powerful \u2014 it stays in Inventory instead, since the power belongs to the object, not the character. An entry tagged "(Innate Power)" or "(Affinity)" is a bloodline gift or natural aptitude set once at world creation \u2014 the story can never add, retag, or remove one of these mid-play, even for something narrated as awakening or being discovered later; anything gained during play always logs as a normal, untagged entry instead. An entry tagged "(Fusion)" arrived here the normal way, by graduating out of Learning past 90%, after being created by fusing two already-owned entries together \u2014 see Learning for how fusion itself works. Every entry here also carries a permanent lowercase-roman code \u2014 (i), (ii), (iii), and so on \u2014 shown right next to it.', how:'An entry is added the moment the story shows the character fully acquiring an ability \u2014 buying or being taught something complete in one scene, or a "Learning" entry passing 90% and graduating in on its own (including a fused entry, once it graduates). "(Innate Power)"/"(Affinity)" entries only ever come from world creation.', wont:'Just talking about wanting a power, or attempting one that isn\u2019t listed yet. Something has to be shown as genuinely, fully gained before it appears here \u2014 the story treats this list as the hard limit on what the character can do. A skill book, scroll, or other item merely being bought or owned doesn\u2019t add anything here either \u2014 that item sits in Inventory until the story actually shows the character starting to learn from it. A brand-new "(Innate Power)" or "(Affinity)" entry appearing mid-story is never legitimate \u2014 those are world-creation only.', use:'The "(i)", "(ii)", "(iii)"... next to each entry is a permanent reference code, handed out in the order entries are created. It\u2019s shared with Learning \u2014 both sections draw from the same running sequence, so no two entries between them ever carry the same code. A code is permanent once assigned: it\u2019s never reused or reassigned, even if the entry is later deleted, and a Learning entry keeps the exact same code when it graduates into Skills & Abilities \u2014 graduating is a state change, not a new entry. It\u2019s an identifying label only \u2014 the story always needs the entry\u2019s actual full name to use, train, or fuse it; a bare code on its own doesn\u2019t work.' },
-  { test:/^learning$/i, title:'Learning', what:'Skills or techniques the character has started training in but hasn\u2019t fully mastered yet, tracked as a percentage toward 100%. This section only appears once training actually begins \u2014 it isn\u2019t there from the start. An entry named "... (Fusion)" is the result of fusing two already-owned Skills & Abilities entries together \u2014 both sources stay fully intact, and the fused entry trains at half speed (+5% instead of +10% per confirmed session). Every entry here also carries a permanent lowercase-roman code \u2014 (i), (ii), (iii), and so on \u2014 shown right next to it.', how:'An entry appears the first time the story shows real practice beginning (including starting to study from a bought/found skill book or scroll, which itself stays put in Inventory), and its percentage only rises \u2014 by a flat +10% per confirmed practice/study message (+5% for a fused entry) \u2014 when the story shows actual study, drilling, or training. A fused entry is created by naming, in full, two owned Skills & Abilities entries together with a clear intent to fuse/combine them.', wont:'Simply wanting to learn something, or using a skill without training it. Once an entry passes 90% (91% or higher \u2014 landing exactly on 90% isn\u2019t quite enough), it moves itself out of Learning and into Skills & Abilities as a fully usable entry.', use:'The "(i)", "(ii)", "(iii)"... next to each entry is a permanent reference code, handed out in the order entries are created, from the SAME running sequence Skills & Abilities uses \u2014 the two sections never share a code between different entries. A code is permanent once assigned: never reused or reassigned, even after the entry graduates into Skills & Abilities (it keeps the identical code \u2014 graduating is a state change, not a new entry) or is otherwise deleted. It\u2019s an identifying label only \u2014 the story always needs the entry\u2019s actual full name to train it or fuse it; a bare code on its own doesn\u2019t work.' },
+  { test:/^skills?(\s|&|$)/i, title:'Skills & Abilities',
+    what:'DEFINITION: The complete, permanent record of every jutsu, technique, spell, or power the character can actually use right now \u2014 anything the character\u2019s own body or mind can do. This is what the AI checks before letting the character use an ability.\n\nNOT INCLUDED HERE: A physical object with a magical effect (a magic sword, an enchanted ring, a scroll, a potion) is never listed here, no matter how powerful \u2014 it stays in Inventory instead, since the power belongs to the object, not the character.\n\nTAGS:\n\u2022 "(Innate Power)" / "(Affinity)" \u2014 a bloodline gift or natural aptitude set once at world creation. The story can never add, retag, or remove one of these mid-play, even for something narrated as awakening or being discovered later; anything gained during play always logs as a normal, untagged entry instead.\n\u2022 "(Fusion)" \u2014 arrived here the normal way, by graduating out of Learning past 90%, after being created by fusing two already-owned entries together (see Learning for how fusion itself works).\n\nEvery entry here also carries a permanent lowercase-roman code \u2014 (i), (ii), (iii), and so on \u2014 shown right next to it (see REFERENCE CODES below).',
+    how:'ADDED: An entry is added the moment the story shows the character fully acquiring an ability \u2014 buying or being taught something complete in one scene, or a "Learning" entry passing 90% and graduating in on its own (including a fused entry, once it graduates). "(Innate Power)"/"(Affinity)" entries only ever come from world creation, never mid-story.\n\nREMOVED: Tap the \u2715 on an entry\u2019s chip to permanently remove it from the sheet. Deleting an entry never frees its reference code back up \u2014 that code retires along with it and is never reused.\n\nMERGED (Fusion): Entries here aren\u2019t merged directly \u2014 fusing happens over in Learning, by naming two owned Skills & Abilities entries together with a clear intent to combine them. Once that fused Learning entry graduates past 90%, it lands here as a normal entry tagged "(Fusion)" \u2014 both original source entries stay fully intact and untouched the whole time.',
+    wont:'BLOCKED (nothing happens):\n\u2022 Just talking about wanting a power, or attempting one that isn\u2019t listed yet.\n\u2022 A skill book, scroll, or other item merely being bought or owned \u2014 that item sits in Inventory until the story actually shows the character starting to learn from it.\n\u2022 A brand-new "(Innate Power)" or "(Affinity)" entry appearing mid-story \u2014 those are world-creation only, never legitimate mid-play.\n\nSomething has to be shown as genuinely, fully gained before it appears here \u2014 the story treats this list as the hard limit on what the character can do.',
+    use:'REFERENCE CODES: The "(i)", "(ii)", "(iii)"... next to each entry is a permanent reference code, handed out in the order entries are created. It\u2019s shared with Learning \u2014 both sections draw from the same running sequence, so no two entries between them ever carry the same code. A code is permanent once assigned: it\u2019s never reused or reassigned, even if the entry is later deleted, and a Learning entry keeps the exact same code when it graduates into Skills & Abilities \u2014 graduating is a state change, not a new entry. It\u2019s an identifying label only \u2014 the story always needs the entry\u2019s actual full name to use, train, or fuse it; a bare code on its own doesn\u2019t work.' },
+  { test:/^learning$/i, title:'Learning',
+    what:'DEFINITION: Skills or techniques the character has started training in but hasn\u2019t fully mastered yet, tracked as a percentage toward 100%. This section only appears once training actually begins \u2014 it isn\u2019t there from the start.\n\nFUSION ENTRIES: An entry named "... (Fusion)" is the result of fusing two already-owned Skills & Abilities entries together \u2014 both sources stay fully intact, and the fused entry trains at half speed (+5% instead of +10% per confirmed session).\n\nEvery entry here also carries a permanent lowercase-roman code \u2014 (i), (ii), (iii), and so on \u2014 shown right next to it (see REFERENCE CODES below).',
+    how:'ADDED: An entry appears the first time the story shows real practice beginning \u2014 including starting to study from a bought/found skill book or scroll, which itself stays put in Inventory until then.\n\nPROGRESS: Percentage only rises by a flat +10% per confirmed practice/study message (+5% for a fused entry) \u2014 and only when the story shows actual study, drilling, or training actually happening.\n\nMERGED (Fusion): A fused entry is created by naming, in full, two owned Skills & Abilities entries together with a clear intent to fuse/combine them. Both source entries stay fully intact over in Skills & Abilities \u2014 fusing never consumes or removes them.\n\nGRADUATION (removed from here): Once an entry passes 90% (91% or higher \u2014 landing exactly on 90% isn\u2019t quite enough), it moves itself out of Learning and into Skills & Abilities as a fully usable entry, keeping its identical reference code the whole way.',
+    wont:'BLOCKED (nothing happens):\n\u2022 Simply wanting to learn something.\n\u2022 Using a skill without training it.\n\nNeither one moves the percentage \u2014 only shown practice/study does.',
+    use:'REFERENCE CODES: The "(i)", "(ii)", "(iii)"... next to each entry is a permanent reference code, handed out in the order entries are created, from the SAME running sequence Skills & Abilities uses \u2014 the two sections never share a code between different entries. A code is permanent once assigned: never reused or reassigned, even after the entry graduates into Skills & Abilities (it keeps the identical code \u2014 graduating is a state change, not a new entry) or is otherwise deleted. It\u2019s an identifying label only \u2014 the story always needs the entry\u2019s actual full name to train it or fuse it; a bare code on its own doesn\u2019t work.' },
 ];
 
 

@@ -2,14 +2,14 @@
    section of the Letter of Records honest, plus the Identity-fact guard which rides
    along here since it reuses the same grounding helper.
 
-   This is one third of what used to be a single script_letter_of_records.js,
-   later split out into this file (Finances) and two siblings:
-   script_inventory_equip.js (Inventory/Equip Box) and script_tase.js
-   (Timeline/Scheduled Events) — split so this file can be read and edited
-   independently of the item-tracking half (script_inventory_equip.js).
-   Depends on globals from index.html's inline Section 1 (load that file first);
-   load order relative to script_chatroom.js, script_inventory_equip.js,
-   script_tase.js, and script_saal.js doesn't matter — all share one global scope.
+   This used to also contain Holdings (property: land/houses/shops). Holdings has
+   now been split out into its own file, script_holding.js, for the same reason
+   Inventory/Equip Box and Timeline/Scheduled Events were split out earlier
+   (script_inventory_equip.js, script_tase.js): so each section can be read and
+   edited independently. Depends on globals from index.html's inline Section 1
+   (load that file first); load order relative to script_chatroom.js,
+   script_inventory_equip.js, script_tase.js, script_holding.js, and script_saal.js
+   doesn't matter — all share one global scope.
 
    The data model/schema, merge engine, panel rendering, pre-send claim checks, and the
    Relationships short-label helper all live in script_chatroom.js, which calls
@@ -17,23 +17,27 @@
    here) from its own schema/migration/merge-pipeline code. guardCurrencyIncreases now
    takes a 4th argument, playerText — see its own comment for why.
 
-   Cross-file dependencies worth flagging (both directions — this file and
-   script_inventory_equip.js lean on each other):
+   Cross-file dependencies worth flagging:
      - CURRENCY_NAME_RE, FINANCE_CATEGORY_RE, and extractNumbersNearKey (all defined
        below) are called from script_inventory_equip.js's Inventory guards, so a
        currency-looking kv stat that ended up outside the Finance category is still
        recognized the same way there.
      - subsetSumMatches and splitItemEntry, both defined in script_inventory_equip.js,
-       are now called from this file (subsetSumMatches by guardCurrencyDecreases/
-       guardCurrencyIncreases as before; splitItemEntry by the new
-       inventoryDecreasedThisTurn helper, which the sell/trade-for-money path in
-       guardCurrencyIncreases uses). Both calls go through a small safe-wrapper
-       (safeSubsetSumMatches / safeSplitItemEntry below) that degrades gracefully
-       instead of throwing if script_inventory_equip.js isn't loaded for some reason.
-   Safe across the file split since all files share one global scope and are loaded
-   together — load order between this file and script_inventory_equip.js doesn't matter.
+       are called from this file (subsetSumMatches by guardCurrencyDecreases/
+       guardCurrencyIncreases; splitItemEntry by inventoryDecreasedThisTurn, which the
+       sell/trade-for-money path in guardCurrencyIncreases uses). Both calls go through
+       a small safe-wrapper (safeSubsetSumMatches / safeSplitItemEntry below) that
+       degrades gracefully instead of throwing if script_inventory_equip.js isn't
+       loaded for some reason.
+     - script_holding.js's guardHoldingsAcquisition (via holdingAffordabilityIssue)
+       calls straight into FINANCE_CATEGORY_RE, CURRENCY_NAME_RE, and keyMatchRegex,
+       all defined below — a Holdings purchase has to check out against Finances, so
+       Holdings leans on this file the same way this file leans on
+       script_inventory_equip.js. Safe either direction since all files share one
+       global scope and are loaded together.
 
-   Inventory and Equip Box now live in script_inventory_equip.js.
+   Inventory and Equip Box live in script_inventory_equip.js. Holdings lives in
+   script_holding.js.
 
    ---- TABLE OF CONTENTS (sections appear in this order below) ----
      1. CONSTANTS & CURRENCY-DETECTION PATTERNS
@@ -59,17 +63,16 @@
         guardCurrencyDecreases, guardCurrencyRenameBypass, guardCurrencyIncreases —
         the guards script_chatroom.js calls after each story reply to keep Finances
         honest.
-     7. PRE-SEND CLAIM CHECKS
-        checkCurrencyClaim, checkCurrencyClaimFromAI — moved here from
-        script_letter_of_records.js so both halves of currency policing (pre-send
-        claim checks and post-response guards) live in one file.
-        checkClaimAgainstRecords in script_letter_of_records.js still calls straight
-        into both (global scope, so load order doesn't matter). checkCurrencyClaim
-        now also runs checkCurrencyClaimCompleteness (blocks a spend claim missing
-        its verb, amount, or currency name) and checkUntrackedCurrencyClaim (blocks
-        a named currency that isn't on the sheet at all) before its original
-        overspend check; checkCurrencyClaimFromAI now blocks on an untracked
-        currency too instead of silently passing — see FIX(15) below.
+     7. PRE-SEND CLAIM CHECK
+        checkCurrencyClaimManual — the sole pre-send currency check, moved here from
+        script_letter_of_records.js so both halves of currency policing (the
+        pre-send check and the post-response guards) live in one file.
+        checkClaimAgainstRecords in script_letter_of_records.js calls straight into
+        it (global scope, so load order doesn't matter). Fully manual/regex-based —
+        no AI extraction or model call involved. See FIX(24) below.
+     8. LORE SEEDING
+        seedFinancesFromLore, extractLoreFinanceAmounts, updateFinancesFromLoreEdit —
+        one-time and mid-story lore-driven Finances updates.
 
    Order is for readability only — every top-level binding is a function
    declaration or a plain const assigned at load time, so nothing above is
@@ -135,44 +138,41 @@
    FIX(14) decreaseConfirmRegexForKey / increaseConfirmRegexForKey now anchor the verb
            group with explicit \b boundaries instead of relying on an adjacent \s* to
            imply one.
-   FIX(15) Pre-send currency claim checks (Section 7) now catch more than just
-           overspend: checkCurrencyClaimCompleteness blocks a first-person spend
-           claim that's missing its verb ("I 100 gold for the potion"), its amount
-           ("I pay ryo for the potion"), or its currency name ("I pay 100 for the
-           potion") — each with a warning explaining exactly what's missing.
-           checkUntrackedCurrencyClaim blocks a named currency that never appears
-           anywhere on the sheet ("I pay 50 diamonds..." when nothing tracks
-           diamonds), separately from the existing overspend check (which only ever
-           compares amounts for currencies that already exist on the sheet).
-           checkCurrencyClaimFromAI (Layer 2) now also blocks on an untracked
-           currency instead of silently letting an unrecognized claim.key through.
-   FIX(16) checkCurrencyClaim's "for" heuristic was skipping the overspend check for the
-           single most common spend phrasing there is: "I buy a sword for 200 gold" has the
-           same "<number> for <key>" shape as "apples for 200 gold" (a sale, where the number
-           belongs to what's being received, not <key>). The heuristic couldn't tell them
-           apart and treated both as receiving, so a real overspend claim ("buy X for 500
-           gold" with only 100 gold tracked) sailed through unchecked. The "for" skip now
-           only applies when no spend-type verb (buy/pay/purchase/spend/invest/repay/cost/
-           charged/owe) governs the clause; see SPEND_VERB_BEFORE_FOR_RE below.
-   FIX(17) New checkCurrencyClaimInflatedPossession pre-send checker, mirroring
-           guardCurrencyIncreases' grounding requirement (Section 6) but on the player's own
-           claim text instead of the AI's proposed update: blocks a first-person "I have/I've
-           got/I own/I possess N <currency>" claim when N is larger than what's actually
-           tracked and the message isn't itself a spend/decrease claim, catching an inflated
-           balance asserted as fact ("I have 5000 gold" when the sheet says 50) before it
-           ever reaches the story model.
-   FIX(18) New checkCurrencyClaimZeroBalance: a currency sitting at 0 (or negative) now blocks
-           ANY spend claim that names it, without needing to parse the sentence for exactly
-           where the claimed amount sits — closes the gap where a zero balance still wasn't
-           being caught in phrasings the number-position regex handles poorly.
+   FIX(15-18) (superseded) Earlier iterations of the pre-send check (checkCurrencyClaim /
+           checkCurrencyClaimFromAI and their sub-checkers: Completeness, ZeroBalance,
+           InflatedPossession, checkUntrackedCurrencyClaim) added completeness, untracked-
+           currency, inflated-possession, and zero-balance handling one piece at a time.
+           That whole AI-assisted path has since been replaced outright by
+           checkCurrencyClaimManual (Section 7, FIX(24)) and removed from the file — it's
+           no longer called from anywhere, so it's gone rather than kept as dead reference
+           code.
    FIX(19) "wallet" and "purse" removed outright from CURRENCY_WORDS_SRC (and "wallet" from
            FINANCE_CATEGORY_RE) per request. Also removes a standing asymmetry bug: "purse" was
            listed as a currency WORD but was never in FINANCE_CATEGORY_RE, so a category
            literally titled "Purse" was never recognized as Finance at all.
+   FIX(25) Step 5's intent/conditional override (isIntentOnlySpendClaim, Section 7) generalized
+           from a hand-picked list of modal/negation words to a full structural check: ANY
+           helping/auxiliary verb — have/has/had, am/is/are/was/were/be/been/being, do/does/did —
+           in either its affirmative or negated/contracted form, now counts as governing the spend
+           verb after it, same as the modals it already covered. "I have paid 100 gold", "I have
+           paying", "I am paying 100 gold", "I haven't spending 100" now all pass Step 6 the same
+           way "I will pay 100 gold" already did, instead of needing each new helping-verb +
+           spend-verb combination added by hand one at a time. CONTRACTION_LL_RE (only caught
+           'll) is broadened to CONTRACTION_RE (also 've/'d/'m/'re) for the same reason. Accepted
+           trade-off: a present-perfect over-claim like "I have paid you 100000 gold" — technically
+           a completed action — now also passes unchecked, in exchange for not chasing an unbounded
+           list of helping-verb combinations by hand. See Section 7's Step 5 comment for details.
+   FIX(24) currencyClaimManualRunCheck (Section 7) no longer treats "no recognized spend verb"
+           as one single case. New GENERAL_VERB_RE distinguishes a bare amount+currency fragment
+           with NO verb of any kind ("I 100 ryo", "100 ryo to him", "him 100 ryo", "ryo to him",
+           "100 to him" — still blocked as an incomplete claim) from a quantity+currency mention
+           sitting next to a real, ordinary NON-spend verb ("he found 100 ryo on the ground") —
+           the latter is plain narration, not a transaction claim, and now passes instead of
+           being wrongly blocked as "missing a verb."
    FIX(23) Editing World Lore mid-story (after the first story turn) silently never touched
            Finances at all — seedFinancesFromLore only ever ran once, gated on !hadStory at the
            index.html call site, and nothing filled that gap for a later edit. New
-           updateFinancesFromLoreEdit (Section 8b) now runs on every mid-story lore save instead:
+           updateFinancesFromLoreEdit (Section 8) now runs on every mid-story lore save instead:
            a currency amount that's new or increased in the lore text gets ADDED on top of the
            current balance (never overwritten), tracked via a new world.financeLoreSnapshot field
            so re-saving unchanged lore can't re-add the same amount twice.
@@ -182,7 +182,12 @@
            because they started with the same letters as "bank"/"gear". Every alternative now
            ends in \w* (or is a fixed whole word) plus a trailing \b, so the match has to
            consume a real word, not just a shared prefix of a longer, unrelated one.
+   FIX(SPLIT) Holdings (guardHoldingsAcquisition, seedHoldingsFromLore, and their
+           HOLDING_ACQUIRE_VERB_RE / HOLDING_PROPERTY_NOUN_RE / holdingAffordabilityIssue /
+           closestNumberNearKey helpers) moved out into script_holding.js. Nothing about
+           Finances' own behavior changed — this is a file-organization split only.
    ################################################################################ */
+
 
 // ##############################################################################
 // SECTION 1 — CONSTANTS & CURRENCY-DETECTION PATTERNS
@@ -790,338 +795,400 @@ function guardCurrencyIncreases(data, panel, recentLogText, playerText){
 }
 
 // ##############################################################################
-// SECTION 7 — PRE-SEND CLAIM CHECKS
-// checkCurrencyClaim, checkCurrencyClaimFromAI — moved here from
-// script_letter_of_records.js so both halves of currency policing (pre-send claim
-// checks and post-response guards) live in one file. checkClaimAgainstRecords in
-// script_letter_of_records.js still calls straight into both (global scope, so
-// load order doesn't matter).
-// ##############################################################################
-
-// ---------- pre-send currency claim checks — MOVED from script_letter_of_records.js ----------
-// checkCurrencyClaim (Layer 1, deterministic regex/math) and checkCurrencyClaimFromAI (Layer 2,
-// code-side check of the AI-extracted claim list) now live here next to the rest of the Finance
-// guards, since both exist only to police currency claims. checkClaimAgainstRecords in
-// script_letter_of_records.js still calls straight into both the same way as before (global
-// scope, so load order doesn't matter) — see its own comments for how Layer 1/Layer 2 fit
-// together and for checkInventoryClaim/checkInventoryClaimFromAI, which stayed behind since
-// they're Inventory's job, not Finance's. normalizeNumberWords (spelled-out number -> digit
-// normalization) also stayed behind in script_letter_of_records.js, since checkClaimAgainstRecords
+// SECTION 7 — PRE-SEND CLAIM CHECK
+// checkCurrencyClaimManual — the sole pre-send currency check, moved here from
+// script_letter_of_records.js so both halves of currency policing (the pre-send
+// check and the post-response guards) live in one file. checkClaimAgainstRecords
+// in script_letter_of_records.js calls straight into it (global scope, so load
+// order doesn't matter) — see its own comments for checkInventoryClaim/
+// checkInventoryClaimFromAI, which stayed behind since they're Inventory's job,
+// not Finance's. normalizeNumberWords (spelled-out number -> digit normalization)
+// also stayed behind in script_letter_of_records.js, since checkClaimAgainstRecords
 // runs it once and reuses the result for both the currency AND inventory checks.
 //
 // Small/lite models are unreliable at exact arithmetic — asking one "is 200 more than 51560?"
 // can and did come back wrong (see: false "not enough funds" warning even though the sheet
 // clearly listed far more than enough). So any numeric/currency comparison here is done with
 // plain math against the panel's real tracked number instead of asking the AI to eyeball it.
+// Nothing here touches the AI at all — no readClaimsFromInput extraction, no model call, pure
+// string/regex/math.
+//
+// The whole check runs in six steps, in this order:
+//   STEP 1 — SCAN: findCurrencyMentionsManual/findQuantitiesManual run unbounded global
+//            regexes over the ENTIRE userText — one line or five paragraphs, no length
+//            cutoff — and collect every currency mention and every quantity. Done once, up
+//            front, in checkCurrencyClaimManual (the orchestrator) before any branching.
+//   STEP 2 — VERB LISTS: MANUAL_SPEND_VERB_RE (every inflected form of every verb that means
+//            "money left/entered my hands" — pay, spend, buy, give, hand over, ...) and
+//            GENERAL_VERB_RE (ordinary non-spend verbs — found, saw, went, ... — just enough
+//            to tell plain narration apart from a dropped-verb fragment). Both built once as
+//            module-level constants, reused by every check below instead of redeclaring.
+//   STEP 3 — NO-VERB FRAGMENT BLOCK: if there's no verb of ANY kind (spend or general)
+//            anywhere in the message, but a number and/or currency name showed up anyway,
+//            that reads like a transaction with the action word dropped out entirely — block
+//            it outright, regardless of how many of the two signals are present:
+//              "I 100 him"       -> block (a number, no verb at all)
+//              "I ryo to him"    -> block (a currency name, no verb at all)
+//              "Money to him"    -> block (a currency name, no verb at all)
+//            If a real verb of any kind IS present — spend or not — this step never blocks;
+//            move on to Step 4:
+//              "I am going"        -> has a verb ("going")           -> pass this step
+//              "Going to study"    -> has a verb ("going"/"study")   -> pass this step
+//              "I gave him a gift" -> has a verb ("gave")            -> pass this step
+//   STEP 4 — SPEND-VERB MATCH: of any verb found in Step 3, check specifically whether it's a
+//            SPEND verb (MANUAL_SPEND_VERB_RE) — not just any verb. If it doesn't match the
+//            spend list, it's a real verb that simply isn't a money-moving one — let it pass
+//            with nothing further to check:
+//              "I am going"     -> "going" isn't a spend verb -> pass, done
+//              "Going to study" -> neither verb is a spend verb -> pass, done
+//            If a spend verb IS present, continue to Step 5.
+//   STEP 5 — INTENT/CONDITIONAL/HELPING-VERB OVERRIDE: before looking at amount or currency at
+//            all, check whether EVERY spend-verb occurrence in the message is itself governed by
+//            a preceding helping (auxiliary) verb — ANY modal (will/'ll, would/'d, shall, should,
+//            can, could, may, might, must), ANY "have" auxiliary (have, has, had, 've), ANY "be"
+//            auxiliary (am, is, are, was, were, be, been, being), or ANY "do" auxiliary (do, does,
+//            did) — in either its affirmative OR negated/contracted form (isIntentOnlySpendClaim).
+//            This is deliberately STRUCTURAL rather than a hand-picked list of exact phrasings:
+//            with numbers, currency names, and verb inflections all varying independently, trying
+//            to enumerate every "spend-verb + specific helping-verb" combination by hand is a
+//            losing battle (see FIX(25)). Any spend verb sitting right after a helping verb of any
+//            kind — including "have"/"has"/"had", which used to be treated as a real completed
+//            spend — now passes with nothing further checked, no matter what amount or currency
+//            accompanies it:
+//              "I wish to pay 500 gold"                       -> pass, amount/currency irrelevant
+//              "I will pay" / "I'll pay"                      -> pass
+//              "I should/must/can/might/could/would pay"      -> pass
+//              "I have paid 100 gold" / "I have paying"       -> pass (FIX(25))
+//              "I have spending" / "I am paying 100 gold"     -> pass (FIX(25))
+//              "I haven't paid" / "I will not pay him 100"    -> pass
+//              "I haven't spending 100"                       -> pass (FIX(25))
+//            A message that ALSO contains one real, unqualified spend verb elsewhere — with NO
+//            helping verb anywhere near it — still gets checked normally instead of waved through:
+//            "I'll pay you later, but here, take my ring" (an actual item hand-off) is still
+//            checked against the ring/hand-over verb, it just isn't blocked on the "pay ... later"
+//            clause.
+//            TRADE-OFF, spelled out: because "have"/"has"/"had" now ALSO count as helping verbs
+//            here, a grammatically-complete claim like "I have paid you 100000 gold" now passes
+//            unchecked too, even though "have paid" is technically the present-perfect tense for
+//            an already-finished payment. This is the deliberate cost of a structural, easy-to-
+//            reason-about rule instead of an ever-growing hand list: it trades a small amount of
+//            precision (a rare over-claim phrased in present-perfect slips through) for covering
+//            the effectively unlimited combinations of helping-verb + spend-verb + tense/negation
+//            that a hand-enumerated list could never keep up with.
+//   STEP 6 — AMOUNT/CURRENCY CHECK: with a genuine (non-intent) spend verb confirmed, look at
+//            what the message actually says about amount and currency:
+//              - neither an amount nor a currency name anywhere in the message -> pass. A
+//                spend verb alone with zero evidence of an actual quantity/currency reads as
+//                ordinary use of the word, not a transaction claim — "I gave him a gift" has
+//                no amount and no currency name, so there's nothing here to check.
+//              - only an amount, no currency name at all -> block, currency name missing.
+//              - only a currency name, no amount at all -> block, amount missing.
+//              - both present -> pair each amount with whichever currency name sits nearest
+//                to it in the text, walk all such pairs in the order they appear (a running
+//                balance per currency, so a message spending the same currency twice in a row
+//                is checked cumulatively against the same shrinking balance), and block on
+//                any of: the currency isn't tracked on the sheet at all, the tracked balance
+//                is already zero/negative, or the claimed amount exceeds what's left.
+// ##############################################################################
 
-// Verbs that indicate the player is claiming to complete a currency transaction (pay, spend,
-// buy, trade, ...). Hoisted to a shared constant (previously declared inline inside
-// checkCurrencyClaim only) so checkCurrencyClaimCompleteness below can reuse the exact same
-// verb list instead of drifting out of sync with a second copy.
-const SPEND_WORDS_RE = /\b(pay|paid|paying|pays|spend|spent|spending|hand(?:ed|ing)?\s*over|bought|buy|buying|purchas(?:e|ed|es|ing)|cost|charged|owe[ds]?|exchang(?:e|ed|es|ing)?|trad(?:e|ed|es|ing)|swap(?:s|ped|ping)?|convert(?:s|ed|ing)?|giv(?:e|es|ing)|gave|given|donat(?:e|ed|es|ing)|offer(?:s|ed|ing)?|tip(?:s|ped|ping)?|toss(?:es|ed|ing)?|drop(?:s|ped|ping)?|bet(?:s|ting)?|wager(?:s|ed|ing)?|gambl(?:e|ed|es|ing)|invest(?:s|ed|ing)?|deposit(?:s|ed|ing)?|withdraw(?:s|n|ing)?|withdrew)\b/i;
+// ---------- Step 2: spend-verb list, every inflected form ----------
+// Deliberately does NOT include "I have (enough) money" or "I owe" — those describe checking a
+// balance or taking on a future debt, not an actual completed transaction. Two-word phrasings
+// ("give away", "hand over") allow a small gap of whitespace between the two words so "gave it
+// away" — with a word bridging them — is not required to match, only "gave away" back-to-back
+// is. Used by Step 3 (verb-of-any-kind test), Step 4 (spend-verb-specifically test), Step 5
+// (isIntentOnlySpendClaim), and Step 6 (the completeness/overspend checks).
+const MANUAL_SPEND_VERBS_SRC =
+  'pa(?:y|ys|id|ying)|' +                         // pay, pays, paid, paying
+  'payments?|' +                                  // payment, payments (noun)
+  'gift(?:s|ed|ing)?|' +                           // gift, gifts, gifted, gifting
+  'giv(?:e|es|en|ing)\\s*away|gave\\s*away|' +     // give/gives/given/giving/gave away
+  'giv(?:e|es|en|ing)|gave|' +                     // give, gives, given, giving, gave
+  'bu(?:y|ys|ying)|bought|' +                      // buy, buys, buying, bought
+  'hand(?:s|ed|ing)?(?:\\s*over)?|' +               // hand(s/ed/ing), hand(s/ed/ing) over
+  'spen(?:d|ds|t|ding)|' +                         // spend, spends, spent, spending
+  'donat(?:e|es|ed|ing)|' +                        // donate, donates, donated, donating
+  'invest(?:s|ed|ing)?|' +                         // invest, invests, invested, investing
+  'purchas(?:e|es|ed|ing)|' +                      // purchase, purchases, purchased, purchasing
+  'shop(?:s|ped|ping)?|' +                         // shop, shops, shopped, shopping
+  'contribut(?:e|es|ed|ing)|' +                    // contribute, contributes, contributed, contributing
+  'fund(?:s|ed|ing)?|' +                           // fund, funds, funded, funding
+  'transfer(?:s|red|ring)?|' +                     // transfer, transfers, transferred, transferring
+  'us(?:e|es|ed|ing)|' +                           // use, uses, used, using
+  'expenditures?|' +                               // expenditure, expenditures (noun)
+  'cash(?:es|ed|ing)?|' +                          // cash, cashes, cashed, cashing
+  'rent(?:s|ed|ing)?|' +                           // rent, rents, rented, renting
+  'repa(?:y|ys|id|ying)|' +                        // repay, repays, repaid, repaying
+  'deposit(?:s|ed|ing)?';                          // deposit, deposits, deposited, depositing
+const MANUAL_SPEND_VERB_RE = new RegExp(`\\b(?:${MANUAL_SPEND_VERBS_SRC})\\b`, 'i');
+// (No first-person "I" check here — Step 6 only requires a quantity and a currency name;
+// "I" carries no more meaning to the claim than any other filler word like "to" or "him".)
 
-// FIX(16): true if a genuine SPENDING verb (money leaving the player) governs the clause —
-// as opposed to a trade/sell-type verb or no verb at all, where "<key> ... for ..." really does
-// mean the player is on the RECEIVING end. Deliberately a narrower list than SPEND_WORDS_RE:
-// excludes sell/trade/exchange/swap (those genuinely are the receiving side of a "for" phrase)
-// and excludes give/donate/tip/drop/bet/etc. (rare right before "for" and not worth the false-
-// positive risk). Used only to decide whether the "for" skip below still applies.
-const SPEND_VERB_BEFORE_FOR_RE = /\b(?:pa(?:y|ys|id|ying)|bu(?:y|ys|ying|ought)|spen(?:d|ds|t|ding)|purchas(?:e|es|ed|ing)|invest(?:s|ed|ing)?|repa(?:y|ys|id|ying)|cost|charged|ow(?:e|es|ed))\b/i;
+// ---------- Step 2: general (non-spend) verb list, for Step 3/4's "has a verb at all" test ----------
+// A quantity+currency mention with NO verb of any kind ("I 100 ryo", "100 ryo to him", "him 100
+// ryo", ...) reads like a stripped-down/telegram-style transaction attempt with the action word
+// dropped — that's genuinely incomplete and Step 3 blocks it. But a quantity+currency mention
+// sitting next to a real, ordinary verb that just isn't a spend/transaction verb ("he found 100
+// ryo on the ground", "I saw 100 ryo in the chest") is plain narration, not a transaction claim
+// at all — blocking THAT as "missing a verb" would be wrong, since a verb is right there, it's
+// simply not a money-moving one. This list exists only to tell those two cases apart: it is
+// deliberately NOT exhaustive (no regex list of English verbs ever is) — it covers common,
+// everyday verbs likely to appear in ordinary narrative text. Extend it if a real non-spend verb
+// keeps getting misclassified as "no verb at all" in practice.
+const GENERAL_VERB_WORDS_SRC =
+  'is|are|was|were|be(?:en|ing)?|am|' +
+  'has|have|had|having|' +
+  'do(?:es|ing)?|did|' +
+  'go(?:es|ing)?|went|gone|' +
+  'walk(?:s|ed|ing)?|run(?:s|ning)?|ran|' +
+  'eat(?:s|ing)?|ate|eaten|' +
+  'see(?:s|ing)?|saw|seen|' +
+  'look(?:s|ed|ing)?|' +
+  'find(?:s|ing)?|found|' +
+  'take(?:s|n|ing)?|took|' +
+  'get(?:s|ting)?|got|gotten|' +
+  'make(?:s|ing)?|made|' +
+  'say(?:s|ing)?|said|' +
+  'tell(?:s|ing)?|told|' +
+  'think(?:s|ing)?|thought|' +
+  'know(?:s|ing)?|knew|known|' +
+  'want(?:s|ed|ing)?|need(?:s|ed|ing)?|' +
+  'come(?:s|ing)?|came|' +
+  'ask(?:s|ed|ing)?|work(?:s|ed|ing)?|' +
+  'feel(?:s|ing)?|felt|' +
+  'leave(?:s|ing)?|left|' +
+  'put(?:s|ting)?|keep(?:s|ing)?|kept|' +
+  'begin(?:s|ning)?|began|begun|' +
+  'seem(?:s|ed|ing)?|help(?:s|ed|ing)?|' +
+  'talk(?:s|ed|ing)?|turn(?:s|ed|ing)?|' +
+  'start(?:s|ed|ing)?|show(?:s|ed|ing|n)?|' +
+  'hear(?:s|d|ing)?|play(?:s|ed|ing)?|' +
+  'move(?:s|d|ing)?|live(?:s|d|ing)?|' +
+  'believe(?:s|d|ing)?|bring(?:s|ing)?|brought|' +
+  'happen(?:s|ed|ing)?|write(?:s|ing)?|wrote|written|' +
+  'sit(?:s|ting)?|sat|stand(?:s|ing)?|stood|' +
+  'lose(?:s|ing)?|lost|meet(?:s|ing)?|met|' +
+  'continue(?:s|d|ing)?|set(?:s|ting)?|' +
+  'learn(?:s|ed|ing)?|change(?:s|d|ing)?|' +
+  'lead(?:s|ing)?|led|understand(?:s|ing)?|understood|' +
+  'watch(?:es|ed|ing)?|follow(?:s|ed|ing)?|' +
+  'stop(?:s|ped|ping)?|create(?:s|d|ing)?|' +
+  'speak(?:s|ing)?|spoke|spoken|read(?:s|ing)?|' +
+  'allow(?:s|ed|ing)?|add(?:s|ed|ing)?|' +
+  'grow(?:s|ing)?|grew|grown|open(?:s|ed|ing)?|' +
+  'win(?:s|ning)?|won|remember(?:s|ed|ing)?|' +
+  'consider(?:s|ed|ing)?|appear(?:s|ed|ing)?|' +
+  'wait(?:s|ed|ing)?|serve(?:s|d|ing)?|die(?:s|d)?|dying|' +
+  'send(?:s|ing)?|sent|expect(?:s|ed|ing)?|' +
+  'build(?:s|ing)?|built|stay(?:s|ed|ing)?|' +
+  'fall(?:s|ing)?|fell|fallen|cut(?:s|ting)?|' +
+  'reach(?:es|ed|ing)?|kill(?:s|ed|ing)?|remain(?:s|ed|ing)?';
+const GENERAL_VERB_RE = new RegExp(`\\b(?:${GENERAL_VERB_WORDS_SRC})\\b`, 'i');
 
-// True if a first-person pronoun ("I", "I'm", "I've", "I'd", "I'll") appears anywhere in the
-// text — used to scope the completeness/untracked-currency checks below to the player's OWN
-// claims, never a third-party price mention ("the sword costs 200 gold" describing a
-// merchant's price is never a claim the PLAYER is spending anything).
-const FIRST_PERSON_RE = /\bi(?:'|\u2019)?(?:m|ve|d|ll)?\b/i;
+// ---------- Step 5: intent/conditional/helping-verb word list ----------
+// Reuses NEGATION_WORDS_SRC (Section 1, shared with the post-response guards) since it already
+// covers most of what a stated-but-not-completed spend looks like (want/wish/hope/plan/going
+// to/would/should/could/might/may/will) plus outright negation (not/never/can't/won't/...).
+// Kept as its own constant rather than edited into NEGATION_WORDS_SRC directly, so nothing added
+// here can change the post-response guards' behavior — those never see HELPING_VERBS_MANUAL_SRC.
+//
+// FIX(25): on top of the modal/negation words above, this now ALSO includes every ordinary
+// English helping (auxiliary) verb — "have"/"has"/"had" (present-perfect), "am"/"is"/"are"/
+// "was"/"were"/"be"/"been"/"being" (progressive/passive), and "do"/"does"/"did" (do-support) —
+// plus the negated/contracted form of each. Previously only a hand-picked subset of these existed
+// (must/can/haven't), which meant every new "helping verb + spend verb" combination a player
+// might type ("I have paying", "I have spending", "I am paying", "I haven't spending 100", ...)
+// needed its own bug report and its own line added here. Since a spend verb can be paired with
+// any helping verb in any tense/negation — effectively unlimited combinations — Step 5 now treats
+// ANY helping verb immediately governing a spend verb as non-completed and passes the claim,
+// structurally, instead of matching one specific phrasing at a time. See the Step 5 comment above
+// currencyClaimManualRunCheck for the worked examples and the accepted trade-off (a present-
+// perfect over-claim like "I have paid you 100000 gold" now also passes unchecked).
+const HELPING_VERBS_MANUAL_SRC =
+  'have\\w*|has|had|' +                                   // have/has/had/having (affirmative)
+  'shall|shan\'?t|mustn\'?t|ain\'?t|aren\'?t|weren\'?t|' + // modals/negations NEGATION_WORDS_SRC lacks
+  'do|does|doesn\'?t|did|' +                               // "do" auxiliary (affirmative + doesn't)
+  'am|is|are|was|were|be|been|being';                      // "be" auxiliary (affirmative)
+const INTENT_WORDS_MANUAL_SRC = NEGATION_WORDS_SRC + '|must\\w*|can\\w*|haven\'?t|' + HELPING_VERBS_MANUAL_SRC;
+const INTENT_PRECEDER_RE = new RegExp('\\b(?:' + INTENT_WORDS_MANUAL_SRC + ')\\b', 'i');
+// Contracted helping verbs ("I'll pay", "I've paid", "I'd pay", "I'm paying", "we're paying")
+// never contain the literal word they stand for — apostrophe-attached suffixes need their own
+// check alongside INTENT_PRECEDER_RE above, since \b won't split "I'll" into "I" + "will".
+// FIX(25): broadened from 'll-only (CONTRACTION_LL_RE) to also catch 've/'d/'m/'re, now that
+// "have"/"had"/"am"/"are" are helping verbs Step 5 cares about too.
+const CONTRACTION_RE = /(?:'|\u2019)(?:ll|ve|d|m|re)\b/i;
 
-function textMentionsAnyNumber(text){
-  return /-?\d[\d,]*\.?\d*/.test(text);
-}
-// True if the text names a currency at all — either a generic currency word (CURRENCY_NAME_RE)
-// or the exact/flexible name of a currency already tracked on the sheet.
-function textMentionsAnyCurrencyName(text, panel){
-  if(CURRENCY_NAME_RE.test(text)) return true;
-  if(!panel || !panel.categories) return false;
-  for(const cat of Object.values(panel.categories)){
-    if(cat.type !== 'kv') continue;
-    for(const key of Object.keys(cat.data)){
-      if(keyMatchRegex(key).test(text)) return true;
-    }
-  }
-  return false;
-}
-
-// ---------- completeness check: catches a malformed/partial spend claim ----------
-// A well-formed spend claim needs three things together: a verb (pay/spend/buy/...), an
-// amount, and the currency's name. The main overspend loop further down only ever compares
-// numbers it can already find sitting next to a currency name — on its own it silently lets a
-// message through if the phrasing is missing a piece entirely (no verb at all, a bare number
-// with nothing naming what it's counting, or a currency named with no amount attached). This
-// check runs first and blocks those malformed claims outright, always scoped to a first-person
-// ("I ...") phrase so a third-party price mention is never mistaken for the player's own claim.
-// Requires at least 2 of the 3 signals (verb/number/currency-name) before treating the message
-// as a spend attempt at all — a single stray signal (e.g. "gold" mentioned in passing with no
-// number anywhere) isn't enough to assume a transaction is even being claimed.
-function checkCurrencyClaimCompleteness(userText, panel){
-  if(!panel || !panel.categories) return null;
-  if(!FIRST_PERSON_RE.test(userText)) return null; // not a first-person claim — nothing to check
-
-  const hasVerb = SPEND_WORDS_RE.test(userText);
-  const hasNumber = textMentionsAnyNumber(userText);
-  const hasCurrencyName = textMentionsAnyCurrencyName(userText, panel);
-
-  const signalCount = [hasVerb, hasNumber, hasCurrencyName].filter(Boolean).length;
-  if(signalCount < 2) return null; // not enough here to look like a spend attempt at all
-
-  if(!hasVerb){
-    return `That doesn't read as a completed transaction — you mentioned an amount/currency but no action (pay, spend, buy, give, trade, ...). Say what you're doing with it.`;
-  }
-  if(!hasNumber){
-    return `You said you're paying/spending but didn't give an amount. Say how much.`;
-  }
-  if(!hasCurrencyName){
-    return `You said you're paying/spending an amount but didn't say which currency. Say what you're paying with.`;
-  }
-  return null; // verb + number + currency name all present — fall through to the checks below
-}
-
-// ---------- untracked-currency check: claims spending a currency that isn't on the sheet ----------
-// Runs after completeness but before the per-key overspend loop: if the player names a specific
-// currency word/key that never appears anywhere on the panel (not even a fuzzy/plural match),
-// they don't have any of it at all — block regardless of the amount claimed, rather than
-// silently letting the overspend loop skip it (that loop only ever iterates keys that already
-// exist on the sheet, so a wholly unknown currency name would otherwise sail through unchecked).
-function checkUntrackedCurrencyClaim(userText, panel){
-  if(!panel || !panel.categories) return null;
-  const trackedKeys = [];
-  for(const cat of Object.values(panel.categories)){
-    if(cat.type !== 'kv') continue;
-    trackedKeys.push(...Object.keys(cat.data));
-  }
-  if(!trackedKeys.length) return null; // Finances untracked/empty entirely — not a "wrong currency" case
-
-  const globalCurrencyRe = new RegExp(CURRENCY_NAME_RE.source, 'gi');
-  let m;
-  while((m = globalCurrencyRe.exec(userText))){
-    const word = m[0];
-    // Skip if this specific word already matches (or fuzzy-matches) a tracked key — it's a
-    // real currency on the sheet, just possibly not spelled exactly like its key name.
-    const alreadyTracked = trackedKeys.some(k => keyMatchRegex(k).test(word) || normalizeCurrencyKey(k) === normalizeCurrencyKey(word));
-    if(alreadyTracked) continue;
-    // Require a number somewhere nearby (same short window the overspend loop below uses) so a
-    // bare currency mention with no amount isn't flagged here — that's
-    // checkCurrencyClaimCompleteness's job instead.
-    const start = Math.max(0, m.index - 20);
-    const end = Math.min(userText.length, m.index + word.length + 20);
-    const window = userText.slice(start, end);
-    if(/-?\d[\d,]*\.?\d*/.test(window)){
-      return `You don't have any "${word}" — it's not tracked on your sheet.`;
-    }
-  }
-  return null;
-}
-
-// ---------- FIX(17): inflated-possession check — claims to HAVE more than the sheet tracks ----------
-// Mirrors guardCurrencyIncreases' grounding requirement (Section 6), but on the player's own
-// message before it ever reaches the story model: "I have 5000 gold" / "I've got 5000 gold" /
-// "I own 5000 gold" asserted as plain fact, when the sheet only tracks a fraction of that, is an
-// ungrounded gain the same way an AI-proposed jump would be — the difference is just which side
-// of the conversation is trying to inject it. Deliberately scoped OFF whenever SPEND_WORDS_RE
-// already matches (a real spend/decrease claim is checkCurrencyClaim's job, not this one) so the
-// two checks never fight over the same message.
-const _possessionConfirmReCache = new Map();
-function possessionConfirmRegexForKey(key){
-  const cacheKey = String(key || '');
-  if(_possessionConfirmReCache.has(cacheKey)) return _possessionConfirmReCache.get(cacheKey);
-  const re = new RegExp(
-    "\\bi\\b(?:'|\u2019)?(?:ve|m)?" + gapSrc(2) +
-    "\\b(?:have(?!\\s*to\\b)|has(?!\\s*to\\b)|got|own(?:s)?|possess(?:es)?|hold(?:s)?|carr(?:y|ies|ying))\\b" + gapSrc(4) +
-    "(" + DECREASE_NUMBER_SRC + ")" + DECREASE_NUM_TO_CUR_GAP_SRC +
-    "\\b(?:" + keyFlexibleSrc(key) + ")\\b",
-    'i'
-  );
-  _possessionConfirmReCache.set(cacheKey, re);
-  return re;
-}
-function checkCurrencyClaimInflatedPossession(userText, panel){
-  if(!panel || !panel.categories) return null;
-  if(!FIRST_PERSON_RE.test(userText)) return null;
-  if(SPEND_WORDS_RE.test(userText)) return null; // a spend/decrease claim — not this checker's job
-  for(const cat of Object.values(panel.categories)){
-    if(cat.type !== 'kv') continue;
-    for(const [key, value] of Object.entries(cat.data)){
-      const numMatch = String(value).match(/-?\d[\d,]*\.?\d*/);
-      if(!numMatch) continue; // only check stats that are actually numeric amounts
-      const trackedNum = parseFloat(numMatch[0].replace(/,/g, ''));
-      const m = possessionConfirmRegexForKey(key).exec(userText);
-      if(!m || !m[1]) continue;
-      // m[1] may be a spelled-out number (FIX(9)-style) rather than digits — only act when it
-      // parses cleanly as digits; a spelled-out amount is left alone rather than risk a bad parse.
-      if(!/^[\d,]+(?:\.\d+)?$/.test(m[1].trim())) continue;
-      const claimedNum = parseFloat(m[1].replace(/,/g, ''));
-      if(!isNaN(claimedNum) && claimedNum > trackedNum){
-        return `You only have ${value} ${key}, not ${m[1].trim()}.`;
-      }
-    }
-  }
-  return null;
-}
-
-// ---------- FIX(18): zero/negative-balance check — you can't spend currency you don't have ----------
-// The overspend loop below only fires once it can pin down exactly which number in the sentence
-// is the claimed amount — fragile for real phrasing ("buy the potion for 50 gold" needs the "for"
-// logic above to even reach it). This check sidesteps all of that for the one case that matters
-// most: if a tracked currency is already at 0 (or negative) and the player's message both spends
-// and names that currency at all, block it outright — no amount-parsing required, since ANY spend
-// of a currency you don't have is invalid regardless of how much is claimed.
-function checkCurrencyClaimZeroBalance(userText, panel){
-  if(!panel || !panel.categories) return null;
-  if(!SPEND_WORDS_RE.test(userText)) return null;
-  for(const cat of Object.values(panel.categories)){
-    if(cat.type !== 'kv') continue;
-    for(const [key, value] of Object.entries(cat.data)){
-      const numMatch = String(value).match(/-?\d[\d,]*\.?\d*/);
-      if(!numMatch) continue; // not a numeric stat — not a balance to check
-      const trackedNum = parseFloat(numMatch[0].replace(/,/g, ''));
-      if(trackedNum > 0) continue; // they have some — let the overspend loop check the exact amount
-      if(keyMatchRegex(key).test(userText)){
-        return `You have ${value} ${key} — you can't spend any.`;
-      }
-    }
-  }
-  return null;
-}
-
-// ---------- FIX(22): stated-intent spend claims ("I will pay", "I wish to pay", "I figure
-// I'll pay you later") are not a completed transaction — nothing has actually left the
-// player's hands yet, so none of the checks below should block the message OR treat it as a
-// claim to check at all. This mirrors the "skip anything negated, hypothetical, future-tense"
-// rule readClaimsFromInput's own prompt already gives the AI-read step (Layer 2) — Layer 1's
-// deterministic regex checks below never had that exemption, so a plain "I'll pay you
-// tomorrow" was being blocked exactly like a real, already-happened overspend. Reuses
-// NEGATION_WORDS_SRC (the same intent/negation word list the post-reply grounding guards use)
-// rather than a new list, so "will/would/should/might/want/wish/plan/hope/aim/intend/going/
-// gonna/thinking" and real negations (won't/can't/didn't/...) are all recognized identically
-// everywhere in this file.
-const SPEND_INTENT_PRECEDER_RE = new RegExp('\\b(?:' + NEGATION_WORDS_SRC + ')\\b', 'i');
-// "I'll pay ..." never contains the literal word "will" — the contraction needs its own check
-// alongside SPEND_INTENT_PRECEDER_RE above (same reasoning as the "ll" removal from
-// decreaseConfirmRegexForKey/increaseConfirmRegexForKey's pronoun suffix below).
-const CONTRACTION_LL_RE = /(?:'|\u2019)ll\b/i;
 // True only when EVERY spend-verb occurrence in the message is itself preceded (within a few
-// words) by an intent/negation word — a message that ALSO contains one real, unqualified spend
-// verb elsewhere still gets checked normally, so "I'll pay you later, but here, take my ring"
-// (an actual item hand-off) isn't accidentally waved through by the "later" framing on "pay".
+// words) by an intent/modal word above, or by an "'ll" contraction — a message that ALSO
+// contains one real, unqualified spend verb elsewhere still gets checked normally, so "I'll pay
+// you later, but here, take my ring" (an actual item hand-off) isn't accidentally waved through
+// by the "later" framing on "pay".
 function isIntentOnlySpendClaim(userText){
-  const verbRe = new RegExp(SPEND_WORDS_RE.source, 'gi');
+  const verbRe = new RegExp(MANUAL_SPEND_VERB_RE.source, 'gi');
   let m, sawVerb = false;
   while((m = verbRe.exec(userText))){
     sawVerb = true;
     const start = Math.max(0, m.index - 40);
     const beforeSlice = userText.slice(start, m.index);
     const beforeWords = beforeSlice.trim().split(/\s+/).slice(-5).join(' ');
-    if(!SPEND_INTENT_PRECEDER_RE.test(beforeWords) && !CONTRACTION_LL_RE.test(beforeSlice)) return false; // a real, unqualified spend verb here — not intent-only
+    if(!INTENT_PRECEDER_RE.test(beforeWords) && !CONTRACTION_RE.test(beforeSlice)) return false; // a real, unqualified spend verb here — not intent-only
   }
   return sawVerb;
 }
 
-function checkCurrencyClaim(userText, panel){
-  if(!panel || !panel.categories) return null;
-  if(isIntentOnlySpendClaim(userText)) return null; // FIX(22): stated future intent, not a completed spend — nothing to check
-
-  const completenessIssue = checkCurrencyClaimCompleteness(userText, panel);
-  if(completenessIssue) return completenessIssue;
-
-  const zeroBalanceIssue = checkCurrencyClaimZeroBalance(userText, panel); // FIX(18)
-  if(zeroBalanceIssue) return zeroBalanceIssue;
-
-  const possessionIssue = checkCurrencyClaimInflatedPossession(userText, panel); // FIX(17)
-  if(possessionIssue) return possessionIssue;
-
-  if(!SPEND_WORDS_RE.test(userText)) return null; // only relevant if the message claims to spend/pay something
-
-  const untrackedIssue = checkUntrackedCurrencyClaim(userText, panel);
-  if(untrackedIssue) return untrackedIssue;
-
-  for(const cat of Object.values(panel.categories)){
-    if(cat.type !== 'kv') continue;
-    for(const [key, value] of Object.entries(cat.data)){
-      const valStr = String(value);
-      const numMatch = valStr.match(/-?\d[\d,]*\.?\d*/);
-      if(!numMatch) continue; // only check stats that are actually numeric amounts (money, counts)
-      const trackedNum = parseFloat(numMatch[0].replace(/,/g, ''));
-      const escKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      // Match "<key> ... <number>" or "<number> ... <key>" within a short window, in either order
-      // (e.g. "paid 200 ryo" or "ryo cost of 200"). Connector text is captured separately so we
-      // can tell direction apart in an exchange.
-      const re = new RegExp(`(?:\\b${escKey}\\b)([^\\d\\n]{0,20})(-?\\d[\\d,]*\\.?\\d*)|(-?\\d[\\d,]*\\.?\\d*)([^\\d\\n]{0,20})(?:\\b${escKey}\\b)`, 'gi');
-      let m;
-      while((m = re.exec(userText))){
-        const raw = m[2] || m[3];
-        if(!raw) continue;
-        if(m[3] != null){
-          // number-before-key match (e.g. "100 gold", "100 silver for gold", "apples for
-          // 200 gold"). <key> is what the player is RECEIVING, not spending, if "for" sits
-          // anywhere between the number and <key> — even with another currency name in
-          // between, as in a two-currency exchange sentence — OR if "for" directly
-          // introduces the number itself. Either way this number is never a claim to
-          // already have <key>, so it must not be checked as an overspend on <key>; only
-          // the currency actually being given up should be.
-          const connector = m[4] || '';
-          const precedingText = userText.slice(Math.max(0, m.index - 15), m.index);
-          if(/\bfor\b/i.test(connector) || /for\s*$/i.test(precedingText)){
-            // FIX(16): "for" alone is ambiguous — "apples for 200 gold" (a sale, <key> is
-            // received) and "buy a sword for 200 gold" (a spend, <key> is paid) have the exact
-            // same shape. Only actually skip when no spend-type verb governs this clause; a
-            // buy/pay/purchase/... verb means the player IS spending <key>, so fall through to
-            // the overspend check instead of silently letting it pass.
-            const clauseContext = userText.slice(Math.max(0, m.index - 60), m.index);
-            if(!SPEND_VERB_BEFORE_FOR_RE.test(clauseContext)) continue;
-          }
-        }
-        if(m[1] != null){
-          // key-before-number match (e.g. "gold for 5 kunai") — the number belongs to
-          // whatever comes after "for" (kunai), not to <key> (gold), so it's never a claim
-          // to be spending that many <key>. Same reasoning as the block above, mirrored.
-          const connector = m[1] || '';
-          if(/\bfor\b/i.test(connector)) continue;
-        }
-        const claimedNum = parseFloat(raw.replace(/,/g, ''));
-        if(!isNaN(claimedNum) && claimedNum > trackedNum){
-          return `You only have ${valStr} ${key}, not ${raw}.`;
-        }
+// ---------- Step 1: scan for every currency name and every quantity ----------
+// Every currency NAME mentioned anywhere in the text — both generic currency words
+// (CURRENCY_NAME_RE) and any currency already tracked by name on the sheet, so an
+// invented/setting-specific currency name (e.g. "Belruit") still counts as "named" even though
+// it's not in the fixed word list. Used by Step 3/6 below.
+function findCurrencyMentionsManual(userText, panel){
+  const mentions = [];
+  const genericRe = new RegExp(CURRENCY_NAME_RE.source, 'gi');
+  let cm;
+  while((cm = genericRe.exec(userText))) mentions.push({ word: cm[0], index: cm.index });
+  if(panel && panel.categories){
+    for(const [catName, cat] of Object.entries(panel.categories)){
+      if(!cat || cat.type !== 'kv' || !cat.data) continue;
+      if(!FINANCE_CATEGORY_RE.test(catName)) continue;
+      for(const k of Object.keys(cat.data)){
+        const trackedRe = new RegExp(keyMatchRegex(k).source, 'gi');
+        let tm;
+        while((tm = trackedRe.exec(userText))) mentions.push({ word: k, index: tm.index });
       }
     }
+  }
+  return mentions;
+}
+// Every quantity in the message (plain digits — normalizeNumberWords already ran on
+// this text before it reached here, so spelled-out numbers already read as digits).
+// Used by Step 6 below.
+function findQuantitiesManual(userText){
+  const numRe = /\d[\d,]*(?:\.\d+)?/g;
+  const numbers = [];
+  let nm;
+  while((nm = numRe.exec(userText))){
+    const val = parseFloat(nm[0].replace(/,/g, ''));
+    if(!isNaN(val)) numbers.push({ val, index: nm.index });
+  }
+  return numbers;
+}
+
+// ---------- Steps 3-6: verb gate, intent override, then amount/currency check ----------
+function currencyClaimManualRunCheck(userText, panel, currencyMentions, numbers){
+  const hasVerb = MANUAL_SPEND_VERB_RE.test(userText); // Step 4's signal — a SPEND verb specifically
+  const hasQuantity = numbers.length > 0;
+  const hasCurrency = currencyMentions.length > 0;
+
+  // Nothing here at all — not a claim, nothing to check.
+  if(!hasVerb && !hasQuantity && !hasCurrency) return null;
+
+  if(!hasVerb){
+    // STEP 3: no recognized SPEND verb — but a quantity and/or currency name showed up. Two
+    // different situations look identical at this point and need telling apart:
+    //   (a) no verb of ANY kind at all ("I 100 ryo", "100 ryo to him", "him 100 ryo", "ryo to
+    //       him", "money to him") — a stripped-down amount/currency fragment with the action
+    //       word missing entirely. Reads like an attempted transaction with a piece dropped
+    //       -> block, regardless of whether one or both of quantity/currency are present.
+    //   (b) a real, ordinary verb IS present, it's just not a spend/transaction verb ("he found
+    //       100 ryo on the ground", "I saw 100 ryo in the chest", "I am going") — plain
+    //       narration, not a transaction claim at all -> pass (STEP 4's "verb doesn't match ->
+    //       let it pass" case), nothing here to check.
+    if(GENERAL_VERB_RE.test(userText)) return null; // (b): a real but non-spend verb -> pass
+    // (a): no verb of any kind -> block and say what's missing.
+    const missing = ['a verb'];
+    if(!hasQuantity) missing.push('a quantity');
+    if(!hasCurrency) missing.push('a currency name');
+    return `Incomplete spend claim — missing ${missing.join(', ')}. Needs a verb + quantity + currency name, e.g. "I gave him 100 rupees".`;
+  }
+
+  // STEP 5: a genuine SPEND verb is present — but before checking amount/currency at all, rule
+  // out stated future intent, a conditional, or a bare ability claim. None of these describe a
+  // completed transaction, so pass unconditionally regardless of any amount/currency mentioned.
+  if(isIntentOnlySpendClaim(userText)) return null;
+
+  // STEP 6: a real, completed-sounding spend verb governs the clause — now check amount/currency.
+  if(!hasQuantity && !hasCurrency){
+    // A spend verb with ZERO evidence of an actual quantity or currency ("I gave him a gift")
+    // reads as ordinary use of the word, not a transaction claim — nothing here to check.
+    return null;
+  }
+  if(!hasQuantity){
+    return `Incomplete spend claim — missing a quantity. Needs a verb + quantity + currency name, e.g. "I gave him 100 rupees".`;
+  }
+  if(!hasCurrency){
+    return `Incomplete spend claim — missing a currency name. Needs a verb + quantity + currency name, e.g. "I gave him 100 rupees".`;
+  }
+
+  // Both an amount and a currency name are present — walked as running (cumulative)
+  // transactions: pair every claimed number with whichever named currency sits closest to it in
+  // the text (handles both "100 rupees" and "rupees 100" — order isn't assumed), then sort all
+  // claims by where they appear in the message so they're applied in the same order the player
+  // wrote them — required for the running-balance math below to reflect what actually happened.
+  const claims = numbers.map(claim => {
+    let nearest = currencyMentions[0];
+    let nearestDist = Math.abs(nearest.index - claim.index);
+    for(const c of currencyMentions){
+      const d = Math.abs(c.index - claim.index);
+      if(d < nearestDist){ nearest = c; nearestDist = d; }
+    }
+    return { val: claim.val, index: claim.index, word: nearest.word };
+  }).sort((a, b) => a.index - b.index);
+
+  // Look a currency word up on the sheet once per distinct word (a repeated word — "ryo" said
+  // twice — always resolves to the same tracked key), then keep ONE mutable running balance per
+  // tracked key that every matching transaction decrements before the next one is checked.
+  const resolvedWordToKey = {}; // currency word as written -> tracked key, or null if untracked
+  const runningBalances = {};   // tracked key -> current running balance, decremented as we go
+
+  for(const claim of claims){
+    if(!(claim.word in resolvedWordToKey)){
+      let balance = null, balanceKey = null;
+      if(panel && panel.categories){
+        outer:
+        for(const [catName, cat] of Object.entries(panel.categories)){
+          if(!cat || cat.type !== 'kv' || !cat.data) continue;
+          if(!FINANCE_CATEGORY_RE.test(catName)) continue;
+          for(const [key, value] of Object.entries(cat.data)){
+            if(!keyMatchRegex(key).test(claim.word)) continue;
+            const numMatch = String(value).match(/-?\d[\d,]*\.?\d*/);
+            if(!numMatch) continue;
+            balance = parseFloat(numMatch[0].replace(/,/g, ''));
+            balanceKey = key;
+            break outer;
+          }
+        }
+      }
+      resolvedWordToKey[claim.word] = balanceKey; // null recorded too, so we don't re-search it
+      if(balanceKey && !(balanceKey in runningBalances)) runningBalances[balanceKey] = balance;
+    }
+
+    const balanceKey = resolvedWordToKey[claim.word];
+    if(balanceKey === null){
+      return `Blocked — currency doesn't match: "${claim.word}" isn't tracked on your sheet.`;
+    }
+
+    const remaining = runningBalances[balanceKey];
+    if(remaining <= 0){
+      return `Blocked — no money: your ${balanceKey} balance is ${remaining}, you can't spend any.`;
+    }
+    if(claim.val > remaining){
+      return `Blocked — quantity too high: you only have ${remaining} ${balanceKey} left, not enough for ${claim.val}.`;
+    }
+    runningBalances[balanceKey] = remaining - claim.val; // apply this transaction before the next claim is checked
   }
   return null;
 }
 
-function checkCurrencyClaimFromAI(claim, panel){
-  if(!panel || !panel.categories || !claim.key) return null;
-  const claimedAmt = Number(claim.amount);
-  if(isNaN(claimedAmt)) return null;
-  const keyLower = claim.key.toLowerCase();
-  for(const cat of Object.values(panel.categories)){
-    if(cat.type !== 'kv') continue;
-    for(const [key, value] of Object.entries(cat.data)){
-      const kl = key.toLowerCase();
-      if(kl !== keyLower && !kl.includes(keyLower) && !keyLower.includes(kl)) continue;
-      const numMatch = String(value).match(/-?\d[\d,]*\.?\d*/);
-      if(!numMatch) continue;
-      const trackedNum = parseFloat(numMatch[0].replace(/,/g, ''));
-      if(claimedAmt > trackedNum) return `You only have ${value} ${key}, not ${claimedAmt}.`;
-      return null;
-    }
-  }
-  // Previously stayed silent here ("key not found on sheet at all — unsure = don't block").
-  // Updated policy: an AI-extracted claim naming a currency that doesn't fuzzy-match anything
-  // tracked IS a "currency you don't have" claim (same case checkUntrackedCurrencyClaim handles
-  // for Layer 1) — block it rather than letting it through. Trade-off: if the AI's extracted
-  // claim.key is phrased very differently from the sheet's actual key name, this can also fire
-  // on a currency the player really does have; loosen back to `return null` here if that proves
-  // too aggressive in practice.
-  return `You don't have any "${claim.key}" — it's not tracked on your sheet.`;
+// ---------- orchestrator ----------
+// The only function called from checkClaimAgainstRecords. Runs Step 1 (scan) once, then hands
+// off to currencyClaimManualRunCheck for Steps 3-6 (verb gate, intent override, amount/currency).
+function checkCurrencyClaimManual(userText, panel){
+  if(!userText) return null;
+  const currencyMentions = findCurrencyMentionsManual(userText, panel);
+  const numbers = findQuantitiesManual(userText);
+  return currencyClaimManualRunCheck(userText, panel, currencyMentions, numbers);
 }
+
 
 // ##############################################################################
 // SECTION 8 — LORE-SEEDED STARTING FINANCES
@@ -1266,181 +1333,3 @@ async function updateFinancesFromLoreEdit(world){
   }catch(e){ console.warn('[finances lore mid-story update] failed', e); }
 }
 
-// ##############################################################################
-// SECTION 9 — HOLDINGS (property: land/houses/shops) — LORE SEED + GROUNDED ACQUISITION
-// guardHoldingsAcquisition + seedHoldingsFromLore. Holdings (script_letter_of_records.js's
-// defaultPanel/CATEGORY_ORDER) is a permanent list category, same shape as Milestones.
-// UPDATED PER REQUEST: Holdings now ALSO accepts new entries the story itself narrates — the
-// player buying a piece of real property — same "require it to be grounded in the recent text"
-// stance guardCurrencyIncreases already takes for a money gain. What it still never allows,
-// from any story turn: removing, renaming, or otherwise editing a holding already on the sheet
-// (losing a shop in a fire, etc.) — only a brand-new list_add, and only when grounded, gets
-// through guardHoldingsAcquisition.
-//
-// UPDATED AGAIN PER REQUEST: a grounded acquisition verb + property noun is no longer enough on
-// its own — the deal now also has to check out against Finances. The PLAYER'S OWN message has
-// to name a specific tracked currency together with a quantity, and that quantity can't exceed
-// what's actually on the sheet for that currency (holdingAffordabilityIssue below). This is the
-// same "you only have X, not Y" stance checkCurrencyClaim already takes pre-send for an ordinary
-// spend — reapplied here post-response since the Holdings list_add and any matching Finances kv
-// decrease are two independent pieces of the same AI-proposed update, and only the latter had
-// ever been price-checked before.
-//
-// Grouped in this file next to the Finances lore-seed above since both are "asset section
-// seeded once from world lore, then guarded going forward" in the same shape.
-// ##############################################################################
-
-// Acquisition verbs that indicate the player has just come into possession of real property —
-// mirrors SPEND_WORDS_RE's role for currency gains, but scoped to ownership-transfer verbs
-// rather than plain spending (spending gold on a meal shouldn't ground a new Holdings entry).
-const HOLDING_ACQUIRE_VERB_RE = /\b(bought|buy|buying|buys|purchas(?:e|ed|es|ing)|acquir(?:e|ed|es|ing)|accru(?:e|ed|es|ing)|inherit(?:s|ed|ing)?|paid|pay(?:s|ing)?\s*(?:off|for)|won|win(?:s|ning)?|(?:was|were|is|are|got)\s*given|gift(?:ed|s|ing)?|receiv(?:e|ed|es|ing)|built|build(?:s|ing)?|claim(?:s|ed|ing)?|sign(?:s|ed|ing)?\s*(?:the\s*)?deed|took\s*ownership|took\s*possession)\b/i;
-
-// Property-type nouns — a bare acquisition verb ("I bought it") isn't enough on its own; the
-// grounding text also has to name the kind of thing being acquired, so an unrelated purchase
-// (buying bread, buying a sword) can't slip a new Holdings entry through on the verb alone.
-const HOLDING_PROPERTY_NOUN_RE = /\b(propert(?:y|ies)|houses?|homes?|shops?|stores?|lands?|estates?|apartments?|flats?|farms?|buildings?|business(?:es)?|plots?|manors?|mansions?|cottages?|warehouses?|acreage|inns?|taverns?|residence(?:s)?|villas?|ranch(?:es)?|deeds?|lots?|parcels?)\b/i;
-
-// ---------- guard: a Holdings purchase also has to check out against Finances ----------
-// Requires, in the PLAYER'S OWN message (not narration — the deal has to be something the
-// player themselves actually stated a price for): a tracked currency name, a quantity, and
-// that quantity not exceeding what's currently on the sheet for that currency. Reuses
-// FINANCE_CATEGORY_RE/CURRENCY_NAME_RE/keyMatchRegex/textMentionsAnyNumber — all already
-// defined above for the currency guards. Returns null when the deal checks out, otherwise a
-// short reason for the console warning.
-//
-// Deliberately does NOT reuse extractNumbersNearKey here: that helper collects every number
-// within a wide (±45 char) window of a key, which is the right call for a plain "is this gain
-// grounded at all" check, but wrong for "what price did the player attach to THIS currency" —
-// on a short sentence naming two currencies ("I pay 5000 ryo and 8 gold for it"), a ±45 window
-// around "gold" also catches "5000" (which belongs to ryo), and comparing that borrowed number
-// against gold's own balance produces a false "you only have 10 Gold, not 5000" block even
-// though the actual gold price (8) is perfectly affordable. closestNumberNearKey instead picks
-// the single number with the smallest character distance to a given currency mention, so each
-// currency is only ever checked against the number actually attached to it.
-function closestNumberNearKey(key, text){
-  const keyRe = new RegExp(keyMatchRegex(key).source, 'gi');
-  const numRe = /-?\d[\d,]*\.?\d*/g;
-  let best = null, bestDist = Infinity;
-  let km;
-  while((km = keyRe.exec(text))){
-    const keyStart = km.index, keyEnd = km.index + km[0].length;
-    numRe.lastIndex = 0;
-    let nm;
-    while((nm = numRe.exec(text))){
-      const numStart = nm.index, numEnd = nm.index + nm[0].length;
-      const dist = numStart >= keyEnd ? (numStart - keyEnd) : (numEnd <= keyStart ? (keyStart - numEnd) : 0);
-      if(dist < bestDist){
-        bestDist = dist;
-        best = Math.round(parseFloat(nm[0].replace(/,/g, '')));
-      }
-    }
-  }
-  return best;
-}
-function holdingAffordabilityIssue(playerText, panel){
-  const text = String(playerText || '');
-  if(!textMentionsAnyNumber(text)) return 'no quantity found in your own message';
-  if(!panel || !panel.categories) return 'no currency tracked on the sheet yet — nothing to check the price against';
-
-  const tracked = [];
-  for(const [catName, cat] of Object.entries(panel.categories)){
-    if(!cat || cat.type !== 'kv' || !FINANCE_CATEGORY_RE.test(catName)) continue;
-    for(const [key, value] of Object.entries(cat.data)){
-      const numMatch = String(value).match(/-?\d[\d,]*\.?\d*/);
-      if(!numMatch) continue; // only a numeric balance is something to check a price against
-      tracked.push({ key, balance: parseFloat(numMatch[0].replace(/,/g,'')) });
-    }
-  }
-  if(!tracked.length) return 'no currency tracked on the sheet yet — nothing to check the price against';
-
-  const namedKeys = tracked.filter(t => keyMatchRegex(t.key).test(text));
-  if(!namedKeys.length){
-    // A generic currency word ("gold") that isn't actually one of the tracked keys still counts
-    // as "named a currency" for the completeness half of this check — it's just one the player
-    // doesn't have any of, same stance checkUntrackedCurrencyClaim takes for an ordinary spend.
-    if(CURRENCY_NAME_RE.test(text)) return `named a currency that isn't tracked on the sheet`;
-    return 'no currency name found in your own message';
-  }
-
-  for(const { key, balance } of namedKeys){
-    const claimed = closestNumberNearKey(key, text);
-    if(claimed != null && claimed > balance) return `you only have ${balance} ${key}, not ${claimed}`;
-  }
-  return null;
-}
-
-// ---------- guard: Holdings can only GAIN via a grounded, affordable in-story acquisition ----------
-// Called from every place script_chatroom.js runs the other Finance/Inventory guards (the live
-// per-turn pass, the every-4-turn memory<->panel reconciliation, and the rewind/regenerate
-// resync). Any list_remove/kv/rename the AI proposed for Holdings is stripped unconditionally —
-// those never had a valid story-side path and still don't. A list_add is allowed through only
-// when BOTH halves check out: (1) the recent text (log + player message, whichever this call
-// site has) contains an acquisition verb and a property-type noun, AND (2) the player's own
-// message names an affordable, tracked currency + quantity (holdingAffordabilityIssue above).
-// Failing either strips it, same as an ungrounded currency gain would be.
-function guardHoldingsAcquisition(data, panel, recentLogText, playerText){
-  if(!data || !data.categories) return data;
-  const haystack = String(recentLogText || '') + ' ' + String(playerText || '');
-  const verbAndNounGrounded = HOLDING_ACQUIRE_VERB_RE.test(haystack) && HOLDING_PROPERTY_NOUN_RE.test(haystack);
-  const affordabilityIssue = verbAndNounGrounded ? holdingAffordabilityIssue(playerText, panel) : null;
-  const acquisitionGrounded = verbAndNounGrounded && !affordabilityIssue;
-
-  for(const catName of Object.keys(data.categories)){
-    if(!/^holdings?/i.test(catName)) continue;
-    const catUpdate = data.categories[catName];
-    if(!catUpdate) continue;
-
-    if(catUpdate.list_remove){
-      console.warn(`[holdings guard] blocked ${catName}.list_remove — an existing Holdings entry can never be removed by a story turn`);
-      delete catUpdate.list_remove;
-    }
-    if(catUpdate.kv){
-      console.warn(`[holdings guard] blocked ${catName}.kv — Holdings is a list-only section, never key/value`);
-      delete catUpdate.kv;
-    }
-    if(catUpdate.rename){
-      console.warn(`[holdings guard] blocked ${catName}.rename — an existing Holdings entry can never be renamed by a story turn`);
-      delete catUpdate.rename;
-    }
-
-    if(Array.isArray(catUpdate.list_add) && catUpdate.list_add.length > 0){
-      if(!acquisitionGrounded){
-        const reason = !verbAndNounGrounded
-          ? 'no grounded acquisition (bought/inherited/given/... + property/house/land/shop/...) found in the recent text'
-          : `failed the Finances check — ${affordabilityIssue}`;
-        console.warn(`[holdings guard] blocked ${catName}.list_add (${JSON.stringify(catUpdate.list_add)}) — ${reason}`);
-        delete catUpdate.list_add;
-      }
-    }
-
-    if(Object.keys(catUpdate).length === 0) delete data.categories[catName];
-  }
-  return data;
-}
-
-// ---------- one-time lore seed: property stated in the world's own setup text ----------
-// Same shape and same call-site pattern as seedFinancesFromLore right above, and the same
-// !hadStory gate at the call site in index.html — only ever runs once, for a brand-new world
-// with no story yet. This is still the only path allowed to write Holdings retroactively for
-// what the world's lore already declares owned; a story-driven acquisition after that point
-// goes through guardHoldingsAcquisition's list_add path instead, not this function.
-async function seedHoldingsFromLore(world){
-  if(!world || !world.lore || !world.lore.trim()) return;
-  const panel = await getPanel(world.id);
-  const holdCat = panel.categories['Holdings'];
-  if(holdCat && Array.isArray(holdCat.data) && holdCat.data.length > 0) return;
-  const prompt = `World setup text:\n${world.lore}\n\nDoes this text explicitly state that the player character owns any real property \u2014 land, a house, an apartment, a shop, an estate, or similar? Only count property explicitly stated as already owned/possessed by the player character right at the start of the story \u2014 not a place they merely live near, work at without owning, or might inherit/acquire later.\n\nIf yes, output ONLY a raw JSON object, no preamble, no markdown fences, in this exact shape: {"categories":{"Holdings":{"list_add":["<short property description>", "..."]}}} \u2014 one entry per distinct property, each a short phrase naming what it is and any defining detail the text gives (e.g. "Family estate in the Uchiha district", "Small tea shop on Main Street", "40 acres of rice paddy outside the village").\n\nIf no property is explicitly stated as owned, output exactly {"categories":{}}.`;
-  try{
-    const bgModel = await getGeminiBgModel();
-    const raw = await askAIWithRetry('You extract a single fact — real property explicitly stated as owned by the player character, if any — from a piece of world-setup text. Output only the raw JSON object described, nothing else.', prompt, bgModel);
-    const data = extractJsonObject(raw);
-    const listAdd = data && data.categories && data.categories['Holdings'] && data.categories['Holdings'].list_add;
-    if(!Array.isArray(listAdd) || listAdd.length === 0) return;
-    // Re-fetch and re-check right before writing, same reasoning as seedFinancesFromLore above.
-    const freshPanel = await getPanel(world.id);
-    const freshHold = freshPanel.categories['Holdings'];
-    if(freshHold && Array.isArray(freshHold.data) && freshHold.data.length > 0) return;
-    mergePanelUpdate(freshPanel, { categories: { Holdings: { list_add: listAdd } } });
-    await savePanel(world.id, freshPanel);
-  }catch(e){ console.warn('[holdings lore seed] failed', e); }
-}
