@@ -1106,6 +1106,9 @@ function currencyClaimManualRunCheck(userText, panel, currencyMentions, numbers)
   // completed transaction, so pass unconditionally regardless of any amount/currency mentioned.
   if(isIntentOnlySpendClaim(userText)) return null;
 
+  // "use" with no number is an ability/item use ("I used sharingan"), not a spend -> pass.
+  if(!hasQuantity && !MANUAL_SPEND_VERB_RE.test(userText.replace(/\bus(?:e|es|ed|ing)\b/gi, ''))) return null;
+
   // STEP 6: a real, completed-sounding spend verb governs the clause — now check amount/currency.
   if(!hasQuantity && !hasCurrency){
     // A spend verb with ZERO evidence of an actual quantity or currency ("I gave him a gift")
