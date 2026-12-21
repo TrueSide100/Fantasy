@@ -648,8 +648,12 @@ async function loadChatroomFragment(){
   // Load script_chatroom.js, then script_letter_of_records.js, then the four guard
   // files — strictly one at a time, in the order index_myworld.html lists them, so
   // each file's top-level code only runs once everything it depends on already has.
+  // One file failing to load (404, offline, bad cache) must not stop the files after it —
+  // previously a single failure here meant script_tase.js / script_saal.js never loaded and
+  // sends died with "timelinePrecheckRun is not defined". Log which one failed and carry on.
   for(const src of scriptSrcs){
-    await loadScriptSequential(src);
+    try{ await loadScriptSequential(src); }
+    catch(e){ console.error('[chatroom loader]', e.message); }
   }
 }
 
