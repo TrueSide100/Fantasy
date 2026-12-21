@@ -616,7 +616,7 @@ function loadScriptSequential(src){
   });
 }
 async function loadChatroomFragment(){
-  const res = await fetch('index_myworld.html');
+  const res = await fetch('index_myworld.html', {cache:'no-cache'});
   if(!res.ok) throw new Error('Failed to fetch index_myworld.html: ' + res.status);
   const html = await res.text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -1148,7 +1148,6 @@ document.addEventListener('contextmenu', (e)=>{
 function killPendingLongPresses(){
   clearTimeout(msgLongPressTimer);
   clearTimeout(cardLongPressTimer);
-  clearTimeout(sendLongPressTimer);
   if(els.msgCtxMenu && els.msgCtxMenu.classList.contains('open')) closeMsgCtxMenu();
   if(els.cardCtxMenu && els.cardCtxMenu.classList.contains('open')) closeCardCtxMenu();
 }

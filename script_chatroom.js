@@ -1,3 +1,59 @@
+// Helpers other scripts call but which no file defined. Rebuilt from their call sites.
+const CURRENT_DAY_KEY_RE = /current\s*day/i;
+const STOPWORDS = new Set('the and for with from that this into onto will has have are was you your his her their its day days'.split(' '));
+function meaningfulWords(s){
+  return new Set(String(s).toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w => w.length>2 && !STOPWORDS.has(w)));
+}
+// "Day 5 — Festival" -> {day:5, desc:'Festival'}
+function parseDayEntry(s){
+  const m = String(s).match(/^\s*day\s*(\d+)\s*(?:[—–:\-]\s*(.*))?$/i);
+  return m ? {day:+m[1], desc:(m[2]||'').trim()} : null;
+}
+// Lowercased, punctuation-free, digits kept
+function normalizeEntryLabel(s){
+  return String(s).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+}
+function maxAllowedDaySkip(text){
+  const t = String(text||'').toLowerCase();
+  const n = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10};
+  let max = /\b(next (day|morning)|tomorrow|overnight)\b/.test(t) ? 1 : 0;
+  if(/\bnext week\b/.test(t)) max = 7;
+  const re = /\b(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(day|week|month)s?\b(?!\s*(?:ago|back|left|remaining|away|before|until))/g;
+  for(const m of t.matchAll(re)){
+    if(!/(skip|wait|rest|sleep|pass|after|later|for|forward|spend|spent)/.test(t)) continue;
+    max = Math.max(max, (n[m[1]] || +m[1]) * ({day:1,week:7,month:30})[m[2]]);
+  }
+  return max;
+}
+function skipDaysInLine(text){ return maxAllowedDaySkip(text); }
+function ensureTimelineDayFallback(data, panel, playerText){
+  const skip = maxAllowedDaySkip(playerText);
+  if(!skip || !data || !panel || !panel.categories) return;
+  for(const [name, cat] of Object.entries(panel.categories)){
+    if(cat.type !== 'kv' || !cat.data) continue;
+    const key = Object.keys(cat.data).find(k => CURRENT_DAY_KEY_RE.test(k));
+    if(!key) continue;
+    const day = parseInt(String(cat.data[key]).replace(/\D/g,''), 10);
+    if(isNaN(day)) continue;
+    data.categories = data.categories || {};
+    const upd = data.categories[name] = data.categories[name] || {type:'kv'};
+    upd.kv = upd.kv || {};
+    if(upd.kv[key] == null) upd.kv[key] = String(day + skip);
+    return;
+  }
+}
+function textMentionsAnyNumber(text){
+  return /\d|\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|all|half)\b/i.test(String(text||''));
+}
+function eventNarratedInLog(entry, log){
+  const parsed = parseDayEntry(entry);
+  const words = meaningfulWords(parsed ? parsed.desc : entry);
+  if(!words.size) return false;
+  const seen = meaningfulWords(log||'');
+  return [...words].filter(w => seen.has(w)).length / words.size >= 0.5;
+}
+function showGuardWarning(worldId, msg){ console.warn('[guard]', msg); }
+
 /* ================================================================================
    script_chatroom.js — chat screen + chatroom-to-Letter-of-Records wiring
 

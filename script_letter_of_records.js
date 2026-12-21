@@ -662,7 +662,7 @@ async function checkClaimAgainstRecords(world, userText){
   // ---------- Layer 1: deterministic regex checks (unchanged) ----------
   const scheduleSkipIssue = checkScheduleSkipClaim(userText, panel);
   if(scheduleSkipIssue) return scheduleSkipIssue;
-  const currencyIssue = checkCurrencyClaim(normalizedText, panel);
+  const currencyIssue = checkCurrencyClaimManual(normalizedText, panel);
   if(currencyIssue) return currencyIssue;
   // Holdings pre-send precheck (script_holding.js, Section 2) — manual, no AI, same layer as
   // the currency/inventory checks right above/below it. Only activates when the message reads
@@ -697,7 +697,7 @@ async function checkClaimAgainstRecords(world, userText){
     // any point for abilities). A disguised ability claim that Layer 1's regex genuinely can't
     // catch will no longer be caught at all — that tradeoff was explicit and intentional.
     if(c.type === 'item') issue = checkInventoryClaimFromAI(c, panel, userText);
-    else if(c.type === 'currency') issue = checkCurrencyClaimFromAI(c, panel);
+    // currency is already checked above by checkCurrencyClaimManual
     if(issue) return issue;
   }
   return null;
