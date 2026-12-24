@@ -1,0 +1,111 @@
+{
+  "packVersion": 1,
+  "id": "uchiha-chronicles",
+  "name": "Naruto : The Uchiha Chronicles",
+  "setting": {
+    "premise": "Reborn male Uchiha, only child, in the Uchiha District of Konoha. Gameplay starts at age 5, day 1. Previous-life memories of Naruto canon are secret.",
+    "tone": "grounded shinobi drama, canon is the baseline, player actions can diverge it",
+    "hardEndpoint": "Minato Namikaze becomes Fourth Hokage. Nothing after it exists (no Nine-Tails, no massacre, no Naruto generation).",
+    "aiMayNot": [
+      "decide the player's actions, thoughts or dialogue",
+      "change day, age, location, items or stats on its own (code does that)",
+      "reveal that NPCs know the player is reincarnated",
+      "introduce anything after the endpoint"
+    ]
+  },
+  "clock": {
+    "startDay": 1,
+    "startAge": 5,
+    "daysPerYear": 365,
+    "dayParts": ["early morning", "morning", "noon", "afternoon", "evening", "night"],
+    "dayStartPart": "early morning",
+    "actionCosts": {
+      "talk": "10m", "walk_local": "15m", "train_session": "2h", "academy_class": "4h",
+      "meal": "30m", "nap": "1h", "sleep": "8h", "mission_d": "1 day", "mission_c": "3 days"
+    },
+    "rule": "Only code advances time. Sleep ends the day. Day counter must equal Timeline.Current Day."
+  },
+  "currency": { "name": "Ryo", "start": 0 },
+  "systems": {
+    "dailyReward": {
+      "name": "AI DAILY REWARD SYSTEM",
+      "perDay": 1,
+      "claimedByDay": {},
+      "quality": "never common junk; unique/rare/useful only; Naruto-world only",
+      "noStorage": true,
+      "note": "Rewards are physical objects the player must carry, hide or store."
+    },
+    "dojutsu": {
+      "start": "Sharingan (1 tomoe)",
+      "ladder": ["Sharingan 1 tomoe", "2 tomoe", "3 tomoe", "Mangekyo", "evolution"],
+      "limits": "child body and chakra; cannot be used endlessly",
+      "notAutomatic": ["Mangekyo", "Eternal Mangekyo", "Rinnegan"]
+    }
+  },
+  "places": [
+    { "id": "home", "name": "Satoro's house, Uchiha District", "connects": ["courtyard", "district"] },
+    { "id": "courtyard", "name": "Home courtyard / training post", "connects": ["home"] },
+    { "id": "district", "name": "Uchiha District streets", "connects": ["home", "watchtower", "clan_hall", "konoha_streets"] },
+    { "id": "watchtower", "name": "Eastern perimeter watchtower", "connects": ["district"] },
+    { "id": "clan_hall", "name": "Uchiha clan hall (Fugaku, elders)", "connects": ["district"] },
+    { "id": "konoha_streets", "name": "Konoha streets", "connects": ["district", "academy", "hokage_tower"] },
+    { "id": "academy", "name": "Leaf Ninja Academy", "connects": ["konoha_streets", "academy_field"] },
+    { "id": "academy_field", "name": "Academy training field", "connects": ["academy"] },
+    { "id": "hokage_tower", "name": "Hokage Tower", "connects": ["konoha_streets"] }
+  ],
+  "characters": [
+    { "id": "uchi", "name": "Uchi Uchiha", "role": "Father, clan second-in-command", "home": "home",
+      "traits": "stern, duty-bound, protective",
+      "routine": [
+        { "from": "early morning", "to": "morning", "at": "home", "doing": "trains Satoro or readies for duty" },
+        { "from": "morning", "to": "afternoon", "at": "clan_hall", "doing": "clan affairs / police duty" },
+        { "from": "evening", "to": "night", "at": "home", "doing": "family time, evaluates Satoro" }
+      ] },
+    { "id": "rinobo", "name": "Rinobo Uchiha", "role": "Mother", "home": "home",
+      "traits": "caring, protective",
+      "routine": [
+        { "from": "early morning", "to": "night", "at": "home", "doing": "household, looks after Satoro" }
+      ] },
+    { "id": "itachi", "name": "Itachi Uchiha", "role": "Same generation, classmate", "home": "district",
+      "traits": "introspective, disciplined, questioning duty",
+      "routine": [
+        { "from": "morning", "to": "noon", "at": "academy", "doing": "class", "when": "academyEnrolled" },
+        { "from": "afternoon", "to": "evening", "at": "academy_field", "doing": "training" },
+        { "from": "night", "to": "early morning", "at": "district", "doing": "sleeping at home" }
+      ] },
+    { "id": "shisui", "name": "Shisui Uchiha", "role": "Young prodigy, helpful", "home": "district",
+      "routine": [
+        { "from": "morning", "to": "evening", "at": "watchtower", "doing": "training / patrol" }
+      ] },
+    { "id": "fugaku", "name": "Fugaku Uchiha", "role": "Clan leader", "home": "district",
+      "routine": [
+        { "from": "morning", "to": "evening", "at": "clan_hall", "doing": "clan leadership" }
+      ] },
+    { "id": "tekka", "name": "Instructor Tekka", "role": "Academy instructor", "home": "konoha_streets",
+      "routine": [
+        { "from": "morning", "to": "afternoon", "at": "academy", "doing": "teaching" }
+      ] }
+  ],
+  "originalClassmates": ["Renji", "Kaoru", "Akira", "Sora", "Daichi", "Yuna", "Kenji", "Miki", "Taro"],
+  "calendar": [
+    { "id": "enroll", "day": 3, "name": "Leaf Academy enrollment", "status": "done",
+      "note": "Lore said day 10; the story already did it on day 3. Keep done." },
+    { "id": "academy_exam", "afterEvent": "enroll", "plusDays": 365, "name": "Academy final exam" },
+    { "id": "graduation", "afterEvent": "academy_exam", "plusDays": 1, "name": "Graduation, become Genin, team formed (you + 2 genin + 1 jonin, original team)" },
+    { "id": "chunin_exam", "afterEvent": "graduation", "name": "Chunin Exams (trigger: enough genin missions)" },
+    { "id": "third_war", "afterEvent": "chunin_exam", "name": "Third Shinobi World War, Minato rises" },
+    { "id": "kannabi", "afterEvent": "third_war", "name": "Kannabi Bridge: Obito apparently dies, Kakashi gets Sharingan" },
+    { "id": "obito_survives", "afterEvent": "kannabi", "secret": true, "name": "Madara rescues Obito" },
+    { "id": "ending", "afterEvent": "third_war", "name": "Minato becomes Fourth Hokage. STORY ENDS." }
+  ],
+  "startingState": {
+    "identity": { "Name": "Satoro Uchiha", "Age": "5", "Clan": "Uchiha" },
+    "location": "home",
+    "day": 4,
+    "inventory": ["Ninjutsu Basic Scroll", "High-quality Weighted Training Bands", "3 practice shuriken"],
+    "skills": ["Sharingan"],
+    "learning": { "Fire Release: Great Fireball Technique": "10%", "Ninjutsu Basic Scroll": "10%" }
+  },
+  "opening": "Age 5, inside the house. Day 1.",
+  "ending": "Minato becomes Fourth Hokage. Ending scene."
+}
